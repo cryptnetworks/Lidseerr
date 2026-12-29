@@ -43,3 +43,13 @@ With the first copied component, create a repository inventory with local path, 
 | Table/index.tsx | Defer. Shelf cards and mobile role controls have no tabular sorting or column semantics. |
 
 `web/Discover.tsx` adapts the presentation of [Slider](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275/src/components/Slider) using native scrolling, arrow keys and an expandable grid. Check the title toggle, disabled edge arrows, album dialog Escape and focus return, error retry, missing covers and mobile layout. CI checks module boundaries, the production bundle and the shipped license text.
+
+## Desktop and mobile preview
+
+Run `pnpm build` and `node tools/preview.mts` to serve the [isolated preview](../tools/preview.mts). Open the printed loopback address in a private browser window and create a disposable administrator using the printed file path and a unique test password. It uses an in-memory database and a fictional catalog. No external accounts, integration configuration, actual music or existing data directory are used. Stop with Control-C to discard the session.
+
+- At 1280 × 720, check the sidebar, named arrows, disabled first arrow and expanded shelf. Tab to a card, press Enter to open it, then Escape to return focus. Open an artist and return.
+- At 390 × 844, verify bottom navigation, swiping within the shelf, placeholders, readable album details and no horizontal page overflow.
+- Search for `outage` for the simulated error and retry action, then search for `Winter` to recover. The real loading indicator appears while a source is responding. Run `pnpm verify` for the import, provenance, API and startup checks.
+
+Desktop and phone checks during M2 used the same client with a disposable account and live read-only Lidarr data. Source switching, failure feedback and keyboard focus return were checked separately with synthetic data. No personal library screenshots are distributed.
