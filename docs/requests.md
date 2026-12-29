@@ -1,0 +1,46 @@
+# Album requests and delivery
+
+**Lidarr writes are off by default.** The request workflow works with a saved, read-only connection. **Approved** records a decision in Lidseerr. **Queued** means the job is waiting. An operator must separately enable delivery for any commands to leave the application.
+
+## Request or follow music
+
+1. An administrator tests and saves the root folder, quality profile and metadata profile in [Setup → Lidarr](media-libraries.md). Plex, Jellyfin and Navidrome remain browse-only sources.
+2. In Discover, open a Lidarr album or EP. Check the artist, edition and file coverage. Choose **Request album** for missing music or **Request completion** for a partial import. Partial imports need staff investigation before another search. The request covers a MusicBrainz release group, so standard and deluxe editions can share one request. Lidarr selects the edition.
+3. The server refreshes the identity and eligibility before charging the request. Imported albums, unsupported types, ambiguous metadata and failed verification cannot create a new request. If another member requested the group first, **Follow progress** is free. Concurrent requests share one active record and one charge.
+4. **My Requests** shows owned and followed requests, decision notes and a timestamped history. Refresh to see changes. Listeners cannot see other members’ identities. You can unfollow or withdraw your own pending request if nobody else follows it. These actions leave Lidarr unchanged.
+
+## Staff controls
+
+- **Review queue** shows the requester, album, artist, release group and observation time to moderators and administrators. Confirm approval or give a reason for declining. Notes are visible to the requester and followers. Omit private or technical details. A changed destination or saved Lidarr configuration prevents approval of a stale request. Decline it with an explanation and request the album again after checking setup.
+- **Delivery** lists approved requests, including paused and held work. A successful album search shows **Submitted to Lidarr**. A verified existing import can finish the request without a search. Search success alone does not establish a download, import or playable album. Ongoing synchronization and notifications are separate milestones.
+- **Request policy** requires administrator access. Changes require a sign-in within five minutes. A blank limit allows unlimited requests by default. Set 0 to stop new requests or 1–1000 for a rolling seven-day allowance per account. Declined, withdrawn and automatically approved requests count until they age out. Auto-approval starts off for every account, including staff. Changing a grant ends that user's sessions. Disabling an account removes its grant.
+
+## Operator safeguards
+
+Use a separately authorized disposable **Lidarr 3.1.6.5079** instance to exercise writes. Review everything in **Delivery** first. **Starting with writes enabled can submit previously queued approvals.** Keep the variable unset on read-only previews and during restores. Only after approving the destination and outstanding work, set `LIDARR_SUBMISSION_URL` to the same base URL as `LIDARR_URL` and restart. A mismatched URL stops startup. The usual private IP, TLS and owner-only key rules still apply. Removing the variable and restarting pauses future delivery. It cannot cancel a command already sent.
+
+For each approval, Lidseerr queues a single job in the decision transaction. The worker checks the lease, enabled accounts, current approval authority and saved destination before each operation. It rechecks the artist, release group, profiles, edition, files, other commands and downloads. The worker follows the [tested paths](lidarr-compatibility.md) for existing and new artists.
+
+- For an existing, monitored artist, enable monitoring only for the single unmonitored album. Verify the existing artist settings and sibling album selections remain unchanged.
+- For an absent artist, add with only the requested release group monitored, automatic search disabled and future monitoring set to none. Wait for the artist refresh and verify the resulting selection.
+- Resolve the exact local album again and issue one `AlbumSearch` with one album ID. No artist-wide search, deletion, retagging or manual import is available.
+
+**Needs staff review** can mean the release is partial, already monitored, previously searched, ambiguous, outside the tested configuration or in an uncertain state. Compare the release group with Lidarr's monitored edition, track files, queue and command history. Use [Import Assistance](import-assistance.md) when there is a matching download hold. A prior operation may have changed monitoring even if no search was confirmed. Never reset the job or repeat the command based on an empty queue.
+
+The worker records intent before each write. On interruption it reconciles expired work with read-only checks against a recorded command ID and exact album, or independently verified full import coverage. Insufficient evidence leaves the request held. M5 provides a read-only staff view of held work. It has no automated retry or manual requeue.
+
+## API and verification
+
+Routes under `/api/v1/requests` use the existing session. POSTs require the configured origin, JSON with exact string fields and the session CSRF header. No route accepts a destination, path, profile, credential or raw Lidarr operation.
+
+| Access | Route | Purpose |
+| --- | --- | --- |
+| Member | GET base path | Own and followed history, remaining allowance and delivery mode |
+| Member | POST /status or /create | Use the selected Lidarr source, id, artist and group. Creation also takes follow, empty for a new request or the active request ID for an explicit follow. |
+| Member | POST /withdraw or /unfollow | Supply the request id. Ownership and sharing are checked on the server. |
+| Staff | GET /review or /delivery | Pending decisions or approved deliveries |
+| Staff | POST /decide | Supply id, decision (approved or declined) and reason, up to 240 characters. |
+| Administrator | GET /policy | Enabled accounts, grants and limit |
+| Recently signed-in administrator | POST /quota or /auto | Supply limit, or userId and enabled (0 or 1). |
+
+Run `pnpm verify` for local coverage. See the [disposable UI preview](frontend-reuse.md#desktop-and-mobile-preview), [isolated request lab](../probes/lidarr/README.md#request-workflow) and [backup and rollback guide](storage.md).

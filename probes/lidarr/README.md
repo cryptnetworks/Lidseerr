@@ -79,4 +79,14 @@ For the macOS M1 run, a private executable launcher supplied the following addit
 exec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))' /path/to/dotnet /path/to/Lidarr/Lidarr.dll "$@"
 ```
 
-All three scripts terminate the Lidarr process and clean their temporary directory on ordinary exit, including assertion failures. Review scratch storage manually after a forced interruption. Do not publish raw database, API or log captures.
+All four scripts terminate the Lidarr process and clean their temporary directory on ordinary exit, including assertion failures. Review scratch storage manually after a forced interruption. Do not publish raw database, API or log captures.
+
+## Request workflow
+
+Build the application with `pnpm build` after installing dependencies. Use the same isolated executable or wrapper as the targeting lab. Keep outbound connections restricted to loopback.
+
+```sh
+python3 -B probes/lidarr/requests.py /path/to/isolated-launcher
+```
+
+This exercises the Fastify application and SQLite worker against a fresh Lidarr 3.1.6.5079 with fictional metadata, no indexers and no download clients. The short-lived key passes over stdin. The harness verifies authorization, repeated approval rejection, quota use and exactly one successful album-only search for each of two requests. It compares existing artist settings and unrelated monitoring, then checks for an empty queue. It does not test actual acquisition or playback.

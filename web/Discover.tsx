@@ -23,6 +23,7 @@ import type {
   Source,
 } from '../shared/contracts.mts';
 import { request } from './api.mts';
+import { AlbumAction } from './Requests.tsx';
 import { Button, Alert, LoadingSpinner } from './components/Controls.tsx';
 
 function Cover({ item }: { item: Music }) {
@@ -317,6 +318,9 @@ function Evidence({ item, session }: { item: Music; session: Session }) {
           {status.state === 'unknown' ? 'Try again' : 'Recheck'}
         </Button>
       </div>
+      {!busy && status.state !== 'imported' && item.mbid && item.artistMbid && (
+        <AlbumAction session={session} item={item} status={status} />
+      )}
       <div className="release-info">
         {status.edition && (
           <p>

@@ -9,6 +9,10 @@
 
 Role, access and invitation changes require an administrator sign-in within the last five minutes. Sign out and sign back in if prompted. Access changes revoke the affected user's sessions. Removing administrative authority or disabling an administrator also revokes invitations they issued. Administrators cannot change their own role or disable themselves.
 
+## Request permissions
+
+Listeners can request albums, follow requests and withdraw their own unshared pending requests. Moderators and administrators can approve or decline pending items. In **My Requests → Request policy**, an administrator signed in within the last five minutes can set a weekly limit and manage individual auto-approval grants. Auto-approval starts off for every role. Changing a grant signs out the affected account, including your own. Disabling an account removes its grant. See [requests and moderation](requests.md).
+
 ## Session controls
 
 - The server stores Argon2id password hashes with random salts and digests of opaque session and invitation tokens. Password hashing uses 19 MiB, two passes and one lane, with up to four concurrent operations.
@@ -27,11 +31,11 @@ Recovery requires local control of the service account. The web API has no recov
    node server/recover.mts operator
    ```
 
-3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 3 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
-4. Restart the application, sign in again and check **Activity** for the recovery event. Issue replacement invitations only as needed. Reconcile outstanding work with Lidarr before authorizing further action. This version schedules only local maintenance and provides no automatic resume of outbound work.
+3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 4 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
+4. Restart with `LIDARR_SUBMISSION_URL` unset, sign in again and check **Activity** for the recovery event. Issue replacement invitations only as needed. Review account permissions and reconcile outstanding work with Lidarr before enabling submissions. Recovery places queued requests in review and records the change in their history. They cannot resume automatically.
 
 The application and recovery process coordinate through SQLite locking on the sibling `lidseerr.sqlite.lock` file. The file may remain after shutdown. The operating system releases its lock when the owner exits. Never delete it to bypass a running process. If recovery fails, check that the service has stopped, the private data directory and build version match, the administrator is enabled and the password entries match. Preserve the original database if a consistency check fails.
 
 ## Verification
 
-After building, run `node --test server/app.test.mts server/recover.test.mts`. These tests use isolated accounts and databases, including concurrent redemptions, unauthorized requests, session rotation, recovery rollback and startup exclusion.
+After building, run `node --test server/app.test.mts server/recover.test.mts server/request-flow.test.mts`. These tests use isolated accounts and databases, including concurrent redemptions, unauthorized requests, session rotation, policy changes, recovery rollback and startup exclusion.

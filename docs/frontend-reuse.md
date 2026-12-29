@@ -54,4 +54,6 @@ Run `pnpm build` and `node tools/preview.mts` to serve the [isolated preview](..
 
 For M4, search `Soft Focus` and compare the Canadian duo with the British quartet. Open the duo's **Winter Sky** for a deluxe edition with four of six files. Recheck, use Escape and then Back to verify focus return. **Ocean Drive** shows an excluded EP with missing files, **After Hours** shows complete coverage, and **Mirror Lake** has ambiguous monitored editions. The preview passes synthetic API responses through the production lookup and verification code.
 
+For M5, test and save the fictional Lidarr settings in Setup. Set a weekly limit in **My Requests → Request policy**. Request completion of **Winter Sky**, check the remaining allowance and open History. From a second disposable account follow the same album for free. As staff, confirm a decision with a public note. Check **Delivery** for the queued approval. The synthetic preview has no writer. Request views use the shared local Button, Alert and LoadingSpinner components. No additional upstream source was copied.
+
 Desktop and phone checks during M2 used the same client with a disposable account and live read-only Lidarr data. Source switching, failure feedback and keyboard focus return were checked separately with synthetic data. No personal library screenshots are distributed.

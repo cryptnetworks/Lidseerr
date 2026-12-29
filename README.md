@@ -2,7 +2,7 @@
 
 A self-hosted music request application for Lidarr, inspired by [Seerr](https://docs.seerr.dev/).
 
-**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Search Lidarr for artists and albums beyond the library, open a discography and [check which tracks have files](docs/media-libraries.md#verify-an-album-in-lidarr). Local accounts, invitations, roles, a four-service setup wizard, Import Assistance and an activity log are included. Music request submission, approvals, playback and notifications remain future work.
+**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Search Lidarr for artists and albums beyond the library, open a discography and [check which tracks have files](docs/media-libraries.md#verify-an-album-in-lidarr). Local accounts, invitations, roles, a four-service setup wizard, Import Assistance and an activity log are included. Listeners can [request albums and EPs, follow requests and track decisions](docs/requests.md). Staff review requests and monitor approved deliveries. **Lidarr writes are off by default.** Automatic import tracking, playback and notifications remain future work.
 
 ## Run locally
 
@@ -24,9 +24,9 @@ Use **People** to generate a one-use invitation, share the code privately and ha
 
 | Access | Capabilities |
 | --- | --- |
-| Listener | Browse and search, open albums and discographies, check Lidarr file coverage and change own password. No import diagnostics or staff data. |
-| Moderator | Listener access plus read-only Import Assistance. |
-| Administrator | Scan and recheck imports, open Lidarr, configure services, manage accounts and invitations, review recent activity. |
+| Listener | Browse and search, open albums and discographies, check Lidarr file coverage, request or follow music, view personal history and change own password. No import diagnostics or staff data. |
+| Moderator | Listener access plus request review, delivery status and read-only Import Assistance. |
+| Administrator | Moderator access plus import scans, service setup, accounts, invitations, request limits, auto-approval grants and activity. |
 
 Changing a password revokes other sessions. Sessions expire after 30 minutes idle or seven days absolute. If locked out, follow the [offline administrator recovery procedure](docs/authentication.md). Recovery signs out everyone and revokes outstanding invitations. Keep a second trusted administrator and protected backups. Do not use this development build for public deployment.
 
@@ -34,7 +34,7 @@ Changing a password revokes other sessions. Sessions expire after 30 minutes idl
 
 [Connect Plex, Jellyfin or Navidrome](docs/media-libraries.md) using server-side files. Use only libraries intended for **every signed-in user**. A connected media server does not provide login or playback.
 
-**Upgrading from schema 1 or 2** requires a backup of the private data directory before starting. The first startup migrates SQLite to schema 3. Administrators see Setup once. Reconfirm account-wide sharing for Navidrome if previously configured without a library ID. See [storage, rollback and worker readiness](docs/storage.md).
+**Upgrading from schema 1, 2 or 3** requires a backup of the private data directory before starting. The first startup migrates SQLite to schema 4. Existing setup selections are preserved. Auto-approval starts off. Reconfirm account-wide sharing for Navidrome if previously configured without a library ID. See [storage, rollback and worker readiness](docs/storage.md).
 
 | Variable | Purpose |
 | --- | --- |
@@ -43,6 +43,7 @@ Changing a password revokes other sessions. Sessions expire after 30 minutes idl
 | PUBLIC_ORIGIN | Exact origin without a trailing slash. Defaults to loopback HTTP. For an HTTPS reverse proxy on the same host, use the public HTTPS origin, preserve its Host and keep the upstream private. |
 | LIDARR_URL | Optional operator-supplied Lidarr address. See the [integration guide](docs/import-assistance.md). |
 | LIDARR_KEY_FILE | Optional owner-only file containing the API key. Required when configuring Lidarr. |
+| LIDARR_SUBMISSION_URL | Leave unset for read-only access. An exact match with LIDARR_URL enables [album-only delivery](docs/requests.md#operator-safeguards) and can release queued approvals. |
 | PUBLIC_BACKDROPS | Optional. Use `random` for library-wide artist fanart or choose up to eight IDs such as `artist:12,album:45`. **Anyone who can reach sign-in can see the selected art. Random mode includes current and future artists.** Leave unset to use only the bundled concert scene. |
 
 The server binds to 127.0.0.1. Use plain HTTP only for local development. The reverse proxy must terminate TLS for remote access. The application ignores forwarded headers and limits logins by both username and connecting IP, so users sharing a proxy also share that limit. The unauthenticated `GET /health` endpoint checks database availability.
@@ -61,7 +62,7 @@ For ongoing backups, stop the application and copy the entire private data direc
 
 ## Development
 
-The client lives in `web/`, the API in `server/` and shared data contracts in `shared/`. The build rejects server and lab code in the browser bundle. The current implementation uses Node SQLite in WAL mode and explicit versioned SQL. Account data, hashed sessions, invitations, holds and audit events share one database. The API uses Argon2id for passwords. The setup and invitation codes are high-entropy credentials stored as hashes in SQLite.
+The client lives in `web/`, the API in `server/` and shared data contracts in `shared/`. The build rejects server and lab code in the browser bundle. The current implementation uses Node SQLite in WAL mode and explicit versioned SQL. Account data, hashed sessions, invitations, holds, requests, jobs and audit events share one database. The API uses Argon2id for passwords. The setup and invitation codes are high-entropy credentials stored as hashes in SQLite.
 
 - [Developer workflow and CI](docs/development.md)
 - [Lidarr compatibility matrix](docs/lidarr-compatibility.md)

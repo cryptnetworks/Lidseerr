@@ -34,7 +34,7 @@ NAVIDROME_KEY_FILE=/srv/lidseerr/private/navidrome
 ## Complete Setup as an administrator
 
 1. [Create the first account](authentication.md) or sign in as an administrator. Open **Setup**. Saving or finishing requires a sign-in within five minutes. If prompted, sign out and back in.
-2. In **Lidarr**, select **Test connection**. Choose the root folder, quality profile and metadata profile, then **Save Lidarr**. These are Lidseerr defaults for future requests. Nothing changes in Lidarr. Skip any service you do not need.
+2. In **Lidarr**, select **Test connection**. Choose the root folder, quality profile and metadata profile, then **Save Lidarr**. These defaults enable [album requests](requests.md). Saving leaves Lidarr unchanged. Re-saving invalidates the previous verification for pending and queued requests. Skip any service you do not need.
 3. In **Media libraries**, choose Plex, Jellyfin or Navidrome. Select **Test connection**, pick a library and confirm that every signed-in user may see it. Select **Save** for that provider. Repeat for any others. Only one selection per provider is supported.
 4. Review the saved settings. **Finish setup** opens Discover. **Finish and open People** lets you create invitations manually. Check that the intended music appears in Discover before inviting listeners. You can return to Setup later.
 

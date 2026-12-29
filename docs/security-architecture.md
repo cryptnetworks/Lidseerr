@@ -14,7 +14,7 @@ flowchart LR
     S -->|Transaction| D[("Local SQLite")]
     D -->|Leased jobs| W["Worker"]
     S -->|Music search and album reads| L["Lidarr adapter"]
-    W -->|Future approved action or reconciliation| L
+    W -->|Opt-in approved submission or read-only reconciliation| L
     L -->|Fixed destination and Lidarr key| U["Lidarr"]
     S -->|Selected shared music source| M["Server-side media clients"]
     M -->|Separate credentials and read operations| C["Plex, Jellyfin or Navidrome"]
@@ -28,7 +28,7 @@ flowchart LR
     W -->|Future minimal notification| N["Optional staff Discord webhook"]
 ```
 
-The diagram includes planned request processing and notifications. The current worker performs local maintenance. Discover reads a shared music catalog. Import Assistance reads diagnostic evidence. No library connector performs acquisitions or manual imports.
+Housekeeping runs locally. Only the optional Lidarr submission worker can change monitoring or initiate an album search. Plex, Jellyfin and Navidrome remain read-only. Import Assistance reads diagnostic evidence. Notifications remain planned.
 
 Run API, services and worker in one non-root container. These modules share a process and are not independent security boundaries. The operator controls deployment configuration, the proxy and a separate read-only key mount. Use local persistent storage for SQLite, a read-only application filesystem and bounded temporary space. No music, downloads, Docker socket or host configuration mounts. Only Lidarr handles media files.
 
@@ -70,14 +70,18 @@ Deny access unless both the action and the target object are authorized. Validat
 | Anonymous                | Bootstrap when uninitialized, redeem invite, sign in, minimal liveness           | Only the selected public login artwork and boolean probes are public in addition to sign-in and enrollment. No private catalog, directory or settings. |
 | Listener                 | Search, request, follow, read own history, withdraw own unshared pending request | Shared album state excludes requester identities, notes and download details                                                                           |
 | Auto-approval capability | Approve the holder's own eligible submissions automatically                      | Explicit grant only, subject to quota, profile and duplicate rules                                                                                     |
-| Moderator                | Review requests, decide and retry safe jobs, see sanitized match evidence        | No keys, settings changes, arbitrary upstream calls or file overrides                                                                                  |
+| Moderator                | Review and decide pending requests, see sanitized match evidence                 | No keys, settings changes, arbitrary upstream calls, job replay or file overrides                                                                        |
 | Administrator            | Manage users, integrations and policies, review audit records                    | Require recent authentication for sensitive changes. Prevent last-admin removal. Saved credentials are write-only in the UI                            |
 
-Accept a release group ID as the request target. Resolve the artist, profile, root folder and current eligibility on the server. Never bind client-supplied owner, approval state, paths, command names or upstream URLs into a job. Commit quota checks, deduplication, audit event and work together. On execution, reload decision, account eligibility, target and integration revision. Pause stale work for review if the destination or authority changed.
+The [request service](requests.md) binds the release group and artist to a server-registered Lidarr result. It verifies eligibility, checks the session again after upstream reads and commits quota, deduplication, audit and any approved work together. Explicit follows target a specific active request and cannot create a new charge. Only staff see requester names in the review and delivery views. Public history contains progress and screened decision notes. Keep personal and operational details out of notes.
+
+Auto-approval is off for all roles by default. A recently authenticated administrator can change a grant, revoking the affected user's sessions. Before each write, the worker checks the current lease, decision, enabled requester, approver authority and verified destination revision. A change requires review. Never accept a browser-supplied owner, path, command or upstream URL.
 
 ### Outbound connections and secrets
 
 The operator permits a specific destination for each provider including scheme, host, port and optional base path. Connection tests use only the configured destination. Changing it requires operator approval in deployment configuration and a fresh credential. Do not send an existing key to a new host.
+
+Leave `LIDARR_SUBMISSION_URL` unset for read-only operation. Enabling the writer requires matching the configured Lidarr base URL and can release previously queued approvals. The adapter permits a scoped artist add, single-album monitoring and one album search. It records intent before dispatch. Interrupted or uncertain operations use read-only reconciliation and go to review without sufficient evidence. There is no automatic write replay, manual import or compensating delete.
 
 - Apply the same destination checks during setup, health checks and background work. Build fixed routes with encoded parameters. Reject userinfo, redirects, unexpected ports and unapproved paths. Accept only literal RFC 1918 IPv4 addresses or explicit local 127.0.0.1. Reject unspecified, link-local, public and metadata destinations. Bound connection time, response time, bytes and concurrency.
 - Prefer verified HTTPS, including a private CA when needed. Private LAN HTTP requires a separate explicit operator opt-in per destination. Observers on that network can read the credential and metadata. Never disable certificate validation.
@@ -91,7 +95,7 @@ The current housekeeping job prunes expired sessions and user invitations. It pr
 
 ## Album matching holds
 
-This is the first safety-sensitive integration case to prove in [#9](https://github.com/cryptnetworks/Lidseerr/issues/9). The [Lidarr schema](https://github.com/Lidarr/Lidarr/blob/develop/src/Lidarr.Api.V1/openapi.json) is a starting point. Confirm behavior against a pinned disposable instance.
+Import Assistance is a separate diagnostic workflow. Request binding and notifications below remain release goals. See [#9](https://github.com/cryptnetworks/Lidseerr/issues/9). The [Lidarr schema](https://github.com/Lidarr/Lidarr/blob/develop/src/Lidarr.Api.V1/openapi.json) is a starting point. Confirm behavior against a pinned disposable instance.
 
 1. Correlate a completed download to a known request using identifiers from Lidarr. A similar title, elapsed time or a different track count alone cannot establish the cause.
 2. Read queue evidence and, only where supported, read-only manual import diagnostics scoped to the known download. Never accept a path from a listener. If correlation is ambiguous, report unknown and suspend speculative writes.

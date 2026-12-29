@@ -1,10 +1,12 @@
 import { Setup } from './Setup.tsx';
+import { Requests } from './Requests.tsx';
 import { Discover } from './Discover.tsx';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   MusicalNoteIcon,
   HomeIcon,
+  InboxIcon,
   EyeIcon,
   EyeSlashIcon,
   ArrowRightEndOnRectangleIcon,
@@ -502,10 +504,10 @@ function Account({ session }: { session: Session }) {
       <h1>{session.user.username}</h1>
       <p>
         {session.user.role === 'listener'
-          ? 'Listener access. Album requests are planned for a later milestone.'
+          ? 'Listener access. Request albums and follow their progress.'
           : session.user.role === 'admin'
             ? 'Administrator access. Manage people and verify imports.'
-            : 'Moderator access. View import diagnostics.'}
+            : 'Moderator access. Review requests and view import diagnostics.'}
       </p>
       <article>
         <h2>Change password</h2>
@@ -581,6 +583,7 @@ function Shell({ session }: { session: Session }) {
   const [visit, bump] = useState(0);
   const pages = [
     { name: 'Discover', icon: HomeIcon, view: Discover },
+    { name: 'My Requests', icon: InboxIcon, view: Requests },
     ...(staff
       ? [{ name: 'Import Assistance', icon: QueueListIcon, view: Imports }]
       : []),
@@ -779,6 +782,7 @@ function Shell({ session }: { session: Session }) {
           select={select}
           term={term}
           clear={() => navigate(0)}
+          accountsChanged={reloadAccounts}
           done={(invite: boolean) => {
             select(undefined);
             navigate(invite ? pages.findIndex((p) => p.view === Members) : 0);
@@ -817,7 +821,7 @@ function App() {
   }, []);
   if (!state) return <main>{message || 'Loading Lidseerr…'}</main>;
   return 'user' in state ? (
-    <Shell session={state} />
+    <Shell key={state.user.id} session={state} />
   ) : (
     <Login setup={state.setup} />
   );
