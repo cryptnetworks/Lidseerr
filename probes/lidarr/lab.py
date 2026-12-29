@@ -85,7 +85,7 @@ def seed(root, editions=False):
 
 
 @contextmanager
-def server(root, command, *, queue_lab=False):
+def server(root, command, *, queue_lab=False, request_lab=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -94,11 +94,19 @@ def server(root, command, *, queue_lab=False):
         f"<Config><BindAddress>127.0.0.1</BindAddress><Port>{port}</Port><ApiKey>{key}</ApiKey>"
         "<LaunchBrowser>False</LaunchBrowser><AuthenticationMethod>Forms</AuthenticationMethod>"
         "<AnalyticsEnabled>False</AnalyticsEnabled><UpdateAutomatically>False</UpdateAutomatically></Config>")
-    def get(route, *, lab_files=None, **params):
+    def get(route, *, lab_files=None, send=None, **params):
         url = f"/api/v1/{route}?" + urllib.parse.urlencode(params)
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
         try:
-            if queue_lab and route == "command":
+            if request_lab and send is not None:
+                if route not in {"artist", "album/monitor", "command"}:
+                    raise ValueError("Unexpected request lab route")
+                if route == "command" and send.get("name") != "AlbumSearch":
+                    raise ValueError("Unexpected request lab command")
+                method = "PUT" if route == "album/monitor" else "POST"
+                connection.request(method, url, json.dumps(send),
+                                   {"X-Api-Key": key, "Content-Type": "application/json"})
+            elif queue_lab and route == "command":
                 payload = {"name": "RefreshMonitoredDownloads"}
                 if lab_files:
                     payload = dict(name="ManualImport", files=lab_files, importMode="copy",
@@ -108,8 +116,8 @@ def server(root, command, *, queue_lab=False):
             else:
                 connection.request("GET", url, headers={"X-Api-Key": key})
             res = connection.getresponse()
-            if res.status not in (200, 201):
-                raise RuntimeError(f"Unexpected HTTP status {res.status}")
+            if res.status not in (200, 201, 202):
+                raise RuntimeError(f"Unexpected HTTP status {res.status} on {route}")
             data = res.read(2_000_001)
             if len(data) > 2_000_000:
                 raise ValueError("Oversized lab response")
@@ -153,6 +161,17 @@ def run(root, command):
     with server(root, command) as get:
         if get("manualimport", folder=root / "absent"):
             raise RuntimeError("Unexpected missing path response")
+        denied = root / "unreadable"
+        fixture(denied, TRACKS)
+        denied.chmod(0)
+        try:
+            if os.access(denied, os.R_OK | os.X_OK):
+                raise RuntimeError("Permission test needs an unprivileged user")
+            if get("manualimport", folder=denied, replaceExistingFiles="false"):
+                raise RuntimeError("Unexpected inaccessible path response")
+            print("inaccessible and missing paths both returned empty previews")
+        finally:
+            denied.chmod(0o700)
         for name, tracks in [("control", TRACKS), ("extra", TRACKS + ["Bonus", "Outro"]),
                              ("missing", TRACKS[:3]), ("two-discs", TRACKS), ("untagged", TRACKS[:1])]:
             folder = root / name

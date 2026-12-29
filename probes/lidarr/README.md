@@ -1,6 +1,6 @@
 # Album matching probe
 
-Development only. This checks whether Lidseerr can explain a matching hold without moving files or triggering searches. The TypeScript classifier works offline. The original Python preview lab uses only GET requests. The separate edition lab exercises real imports of generated silence in a disposable Lidarr process. Neither lab accepts an existing server URL, data directory or API key.
+Development only. This checks whether Lidseerr can explain a matching hold without moving files or triggering searches. The TypeScript classifier works offline. The original Python preview lab uses only GET requests. The separate edition lab exercises real imports of generated silence in a disposable Lidarr process. A third lab exercises album-only operations against fictional metadata on loopback. None of the labs accepts an existing server URL, data directory or API key.
 
 ## Reproduce
 
@@ -19,7 +19,7 @@ For the optional isolated lab use Python 3.11+ and a trusted unpacked [Lidarr 3.
 python3 probes/lidarr/lab.py /path/to/dotnet /path/to/Lidarr/Lidarr.dll
 ```
 
-The harness can also take a single working native Lidarr executable. It creates private temporary storage, checks the version and data path, seeds a fictional four-track catalog in the stopped lab database, and generates silent WAVs with ID3 tags. This database fixture is version-specific. Never apply it to a real database. Fingerprinting is turned off in the fixture because silence has no useful recording identity. The lab checks the empty queue, unknown download, nonexistent directory and five folder previews. It stops the child and discards the directory on exit.
+The harness can also take a single working native Lidarr executable. It creates private temporary storage, checks the version and data path, seeds a fictional four-track catalog in the stopped lab database, and generates silent WAVs with ID3 tags. This database fixture is version-specific. Never apply it to a real database. Fingerprinting is turned off in the fixture because silence has no useful recording identity. Run as an unprivileged user. The lab checks the empty queue, unknown download, nonexistent directory, permission-denied control and five folder previews. It stops the child and discards the directory on exit.
 
 ## Observed results
 
@@ -33,7 +33,7 @@ Verified on macOS ARM64 using the release DLL, Microsoft .NET host 8.0.34, Pytho
 | Same tracks numbered across two discs | 4 | 4 | 0 | No rejection |
 | One untagged file | 1 | 0 | 1 | No similar album found |
 
-Extra files warrant an edition check. The data does not establish which edition the user intended. A missing folder and an unknown download both returned empty arrays. Neither identifies a permissions problem. The [queue mapper](https://github.com/Lidarr/Lidarr/blob/v3.1.6.5079/src/Lidarr.Api.V1/Queue/QueueResource.cs) derives trackFileCount from release tracks. Never treat it as the number of downloaded files.
+Extra files warrant an edition check. The data does not establish which edition the user intended. A missing folder, an unreadable folder and an unknown download all returned empty arrays. An empty preview alone cannot identify a permissions problem. The [queue mapper](https://github.com/Lidarr/Lidarr/blob/v3.1.6.5079/src/Lidarr.Api.V1/Queue/QueueResource.cs) derives trackFileCount from release tracks. Never treat it as the number of downloaded files.
 
 ## Standard versus deluxe, queue correlation and recovery
 
@@ -51,7 +51,7 @@ The harness seeds two releases of the same fictional album. It configures Lidarr
 | Same four plus Bonus and Outro | The preview selected deluxe and mapped 6/6 even though standard was monitored. |
 | Same four plus Bonus in the watch folder | A real queue entry transitioned from downloading to completed with importFailed. Its download ID resolved five deluxe mappings and one missing track. |
 | Sixth file added | The corrected preview mapped all six. In a separate refresh-only trial the queue remained failed and the library contained zero files. Keep the request on hold for staff review. |
-| Administrator recovery | Lidarr copied six files and switched monitoring to deluxe. The probe verified all six original expected track IDs against current file records. The lab independently checked the six files and sizes under the disposable music root. |
+| Administrator recovery | Lidarr copied five files and then the sixth, switching monitoring to deluxe. The intermediate state was incomplete at 5/6. The probe verified all six original expected track IDs against current file records. The lab independently checked the six files and sizes under the disposable music root. |
 
 ### Adapter contract
 
@@ -60,4 +60,23 @@ The harness seeds two releases of the same fictional album. It configures Lidarr
 - Match by release ID and track membership. Use the release disambiguation field for the standard or deluxe label. Other labels stay unspecified. Never choose by title or count alone. Mixed mappings, conflicting album IDs and duplicate tracks fail closed.
 - For `--recovery`, retain albumId, releaseId and expectedIds from the hold. Supply fresh releases, tracks, trackReleaseId and files from the same Lidarr instance. Require a single monitored target release and positive-size file records for every track. A changed target requires a fresh review. This proves Lidarr library coverage, not playback or provenance of each file.
 
-The experiments cover one pinned Lidarr version, synthetic media and a local queue. A real permission failure, additional download clients and real-world metadata variation remain open in [#9](https://github.com/cryptnetworks/Lidseerr/issues/9). No production automation is enabled.
+The experiments cover one pinned Lidarr version, synthetic media and a local queue. Additional download clients and real-world metadata variation remain untested. No production automation is enabled.
+
+## Artist and album targeting
+
+See the [M1 compatibility matrix](../../docs/lidarr-compatibility.md) for the before/after snapshots, write payloads, limitations and integration decision.
+
+```sh
+python3 -B probes/lidarr/targeting.py /path/to/dotnet /path/to/Lidarr/Lidarr.dll
+```
+
+The harness starts a temporary metadata provider bound to loopback and configures only the freshly initialized, stopped lab database to use it. The test then issues real artist creation, album monitoring and single-album search commands against that private service. It checks name collisions, identity round-trips, profile exclusions, unrelated settings and repeat submission. Generated IDs represent the identity fields without using live MusicBrainz data.
+
+For the macOS M1 run, a private executable launcher supplied the following additional process restriction. Substitute the two verified absolute paths, save the script in a private scratch directory with mode 700 and pass its absolute path as the only argument to each Python lab. On other systems use a disposable environment with loopback only.
+
+```sh
+#!/bin/sh
+exec /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))' /path/to/dotnet /path/to/Lidarr/Lidarr.dll "$@"
+```
+
+All three scripts terminate the Lidarr process and clean their temporary directory on ordinary exit, including assertion failures. Review scratch storage manually after a forced interruption. Do not publish raw database, API or log captures.

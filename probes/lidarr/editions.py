@@ -130,9 +130,14 @@ def run(root, command):
         print("corrected preview", clean["staff"]["guidance"])
         files = corrected_files(items, folder, download_id, expected)
         require(not get("trackfile", albumId=1), "Preview must not count as recovery")
-        command_done(get, files)
-        imported = get("trackfile", albumId=1)
         release_id = result["staff"]["edition"]["releaseId"]
+        command_done(get, files[:-1])
+        partial = probe(dict(**catalog(get, release_id), releaseId=release_id, expectedIds=expected,
+                             files=get("trackfile", albumId=1)), "--recovery")
+        require(partial == dict(state="incomplete", covered=5, expected=6), "Expected partial coverage")
+        print("partial", partial)
+        command_done(get, files[-1:])
+        imported = get("trackfile", albumId=1)
         recovery = probe(dict(**catalog(get, release_id), releaseId=release_id, expectedIds=expected,
                               files=imported), "--recovery")
         require(recovery == dict(state="imported", covered=6, expected=6)
