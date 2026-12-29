@@ -1,4 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { lookup, lookupArtist, validSearch } from './lookup.mts';
+import { albumStatus } from './album-status.mts';
 import type { Music, Shelf } from '../shared/contracts.mts';
 import type { Read } from './service.mts';
 import { ApiError, body } from './auth.mts';
@@ -36,6 +38,11 @@ function release(value: unknown, artist: Music) {
     title: text(r.title),
     id,
     artistId: artist.id,
+    artistMbid: artist.mbid,
+    localId: id,
+    secondaryTypes: Array.isArray(r.secondaryTypes)
+      ? r.secondaryTypes.map(text).filter(Boolean)
+      : undefined,
     artist: artist.title,
     year: year(Number(date.slice(0, 4))),
     detail: text(r.disambiguation),
@@ -52,6 +59,7 @@ function artistRow(r: Record<string, unknown>) {
     kind: 'artist',
     id,
     title: text(r.artistName),
+    localId: id,
     type: text(r.artistType),
     detail: text(r.disambiguation),
     genres: genres(r.genres),
@@ -65,6 +73,8 @@ function artistRow(r: Record<string, unknown>) {
   return {
     music,
     added: text(r.added),
+    profile:
+      typeof r.metadataProfileId === 'number' ? r.metadataProfileId : undefined,
     fanart: cover(r, 'fanart'),
     last: release(r.lastAlbum, music),
     next: release(r.nextAlbum, music),
@@ -73,6 +83,7 @@ function artistRow(r: Record<string, unknown>) {
 
 // Retain only presentation fields. Share a single catalog fetch with the login shuffle.
 export function lidarrCatalog(read: Read) {
+  let byIdentity = new Map<string, ReturnType<typeof artistRow>>();
   let until = 0,
     pending: Promise<ReturnType<typeof artistRow>[]> | undefined;
   function catalog() {
@@ -83,11 +94,22 @@ export function lidarrCatalog(read: Read) {
           const artists = rows(data)
             .map(artistRow)
             .filter((r) => r.music.id);
+          byIdentity = new Map();
+          const duplicates = new Set<string>();
+          for (const artist of artists) {
+            const id = artist.music.mbid;
+            if (!id) continue;
+            if (byIdentity.has(id)) duplicates.add(id);
+            byIdentity.set(id, artist);
+          }
+          for (const id of duplicates) byIdentity.delete(id);
           until = Date.now() + 3600000;
           return artists;
         })
         .catch(() => {
           pending = undefined;
+          byIdentity.clear();
+          until = 0;
           throw Error('Catalog unavailable');
         });
     }
@@ -191,7 +213,24 @@ export function lidarrCatalog(read: Read) {
       return data;
     },
   };
-  return { library, artworkRead };
+  // Do not expose the provider profile or other raw artist fields to the client.
+  const known = (id?: string) =>
+    id && Date.now() < until ? byIdentity.get(id) : undefined;
+  async function discography(artist: Music) {
+    const local = known(artist.mbid);
+    if (local) return library.browse('', local.music.id);
+    return lookupArtist(read, artist);
+  }
+  function check(item: Music, profile?: number) {
+    return albumStatus(read, item, known(item.artistMbid)?.profile ?? profile);
+  }
+  return {
+    library,
+    artworkRead,
+    search: (q: string) => lookup(read, q),
+    discography,
+    check,
+  };
 }
 
 function mime(b: Buffer) {
@@ -207,30 +246,96 @@ function mime(b: Buffer) {
 }
 export function registerDiscover(
   app: FastifyInstance,
-  authorize: (req: FastifyRequest, level?: 'admin') => unknown,
+  authorize: (req: FastifyRequest, level?: 'admin') => { id: number },
   libraries: Library[],
+  lidarr?: ReturnType<typeof lidarrCatalog>,
+  configuredProfile?: () => number | undefined,
 ) {
   let sources = libraries.map((l) => l.name);
-  const artists = new Set<string>();
+  const artists = new Map<string, Music>();
+  const albums = new Map<string, Music>();
+  const albumKey = (id: string, group: string, artist: string) =>
+    JSON.stringify([id, group, artist]);
+  function remember(store: Map<string, Music>, key: string, item: Music) {
+    store.delete(key);
+    store.set(key, item);
+    if (store.size > 4096) store.delete(store.keys().next().value!);
+  }
+  const limit = app.createRateLimit({
+    max: 30,
+    timeWindow: 60000,
+    keyGenerator: (req) => 'discover-' + authorize(req).id,
+  });
+  async function throttle(req: FastifyRequest) {
+    const rate = await limit(req);
+    if (!rate.isAllowed && rate.isExceeded)
+      throw new ApiError(429, 'Too many music lookups. Try again in a minute.');
+  }
   const covers = new Map<string, { source: Library; id: string }>();
-  const cache = new Map<string, { until: number; result: Promise<Shelf[]> }>();
+  type Feed = {
+    shelves: Shelf[];
+    limited?: boolean;
+    lookupUnavailable?: boolean;
+  };
+  const cache = new Map<string, { until: number; result: Promise<Feed> }>();
   let active = 0;
-  async function browse(source: Library, q: string, artist: string) {
-    const key = JSON.stringify([source.name, q, artist]);
-    const prior = cache.get(key);
-    if (prior && prior.until > Date.now()) return prior.result;
+  async function bounded<T>(work: () => Promise<T>) {
     if (active >= 4)
       throw new ApiError(429, 'Library busy. Try again shortly.');
     active++;
-    const result = source.browse(q, artist).finally(() => {
+    try {
+      return await work();
+    } finally {
       active--;
-    });
-    cache.set(key, { until: Date.now() + 300000, result });
+    }
+  }
+  async function loadFeed(
+    source: Library,
+    q: string,
+    artist?: Music,
+  ): Promise<Feed> {
+    if (lidarr && source === lidarr.library) {
+      if (q) {
+        try {
+          return { shelves: await lidarr.search(q) };
+        } catch (err) {
+          if (err instanceof ApiError && err.statusCode === 400) throw err;
+          // Preserve useful local results during a metadata outage. An unavailable
+          // lookup with no local hits must never turn into a negative search.
+          const local = await source.browse(q, '');
+          if (!local.some((s) => s.items.length))
+            throw new ApiError(
+              502,
+              'Lidarr search unavailable. Try again later.',
+            );
+          return { shelves: local, limited: true, lookupUnavailable: true };
+        }
+      }
+      if (artist && mbid(artist.id)) {
+        const shelves = await lidarr.discography(artist);
+        return {
+          shelves,
+          limited: !shelves.some((s) => s.title === 'Discography'),
+        };
+      }
+    }
+    return { shelves: await source.browse(q, artist?.id ?? '') };
+  }
+  async function browse(source: Library, q: string, artist?: Music) {
+    const key = JSON.stringify([source.name, q, artist?.id]);
+    const prior = cache.get(key);
+    if (prior && prior.until > Date.now()) return prior.result;
+    const result = bounded(() => loadFeed(source, q, artist));
+    const entry = { until: Infinity, result };
+    cache.set(key, entry);
     if (cache.size > 64) cache.delete(cache.keys().next().value!);
     try {
-      return await result;
+      const feed = await result;
+      entry.until = Date.now() + (q ? 60000 : 300000);
+      if (feed.lookupUnavailable && cache.get(key) === entry) cache.delete(key);
+      return feed;
     } catch (err) {
-      cache.delete(key);
+      if (cache.get(key) === entry) cache.delete(key);
       throw err;
     }
   }
@@ -251,12 +356,20 @@ export function registerDiscover(
         ? libraries.find((l) => l.name === source)
         : libraries[0];
       if (!library) throw new ApiError(400, 'Unknown library.');
-      if (artist && !artists.has(library.name + '-' + artist))
+      const selected = artists.get(library.name + '-' + artist);
+      if (artist && !selected)
         throw new ApiError(
           404,
           'Select the artist from a current library result.',
         );
-      const data = await browse(library, query.trim(), artist);
+      if (query && library.name === 'Lidarr' && !validSearch(query))
+        throw new ApiError(400, 'Use an artist or album name.');
+      if (query || artist) await throttle(req);
+      const {
+        shelves: data,
+        limited,
+        lookupUnavailable,
+      } = await browse(library, query.trim(), selected);
       authorize(req);
       if (!libraries.includes(library))
         throw new ApiError(409, 'Library changed. Refresh Discover.');
@@ -269,10 +382,26 @@ export function registerDiscover(
               const artistId = item.kind === 'artist' ? item.id : item.artistId;
               if (artistId) {
                 const key = library.name + '-' + artistId;
-                artists.delete(key);
-                artists.add(key);
-                if (artists.size > 4096)
-                  artists.delete(artists.values().next().value!);
+                if (item.kind === 'artist' || !artists.has(key))
+                  remember(
+                    artists,
+                    key,
+                    item.kind === 'artist'
+                      ? item
+                      : {
+                          kind: 'artist',
+                          id: artistId,
+                          title: item.artist ?? '',
+                          mbid: item.artistMbid,
+                        },
+                  );
+              }
+              if (library.name === 'Lidarr' && item.kind === 'album') {
+                remember(
+                  albums,
+                  albumKey(item.id, item.mbid ?? '', item.artistMbid ?? ''),
+                  item,
+                );
               }
               if (!item.art) return item;
               const key = library.name + '-' + item.art;
@@ -288,8 +417,45 @@ export function registerDiscover(
         sources,
         source: library.name,
         shelves,
-        limited: library.name === 'Lidarr' && !!query,
+        limited,
+        lookupUnavailable,
       };
+    },
+  );
+  app.post(
+    '/api/v1/album',
+    { config: { rateLimit: { max: 60, timeWindow: 60000 } } },
+    async (req) => {
+      authorize(req);
+      const { source, id, group, artist } = body(
+        req,
+        'source',
+        'id',
+        'group',
+        'artist',
+      );
+      if (source !== 'Lidarr' || !safeId(id))
+        throw new ApiError(400, 'Invalid album selection.');
+      const selected = albums.get(albumKey(id, group, artist));
+      if (!selected)
+        throw new ApiError(
+          404,
+          'Select the album from a current search or library result.',
+        );
+      if (!lidarr)
+        return {
+          state: 'unknown',
+          profile: 'unknown',
+          tracks: [],
+          reason: 'unconfigured',
+        };
+      await throttle(req);
+      const profile = configuredProfile?.();
+      const status = await bounded(() => lidarr.check(selected, profile));
+      authorize(req);
+      if (profile !== configuredProfile?.())
+        throw new ApiError(409, 'Configuration changed. Check again.');
+      return status;
     },
   );
   app.get('/api/v1/libraries', async (req) => {
@@ -357,6 +523,7 @@ export function registerDiscover(
     cache.clear();
     covers.clear();
     artists.clear();
+    albums.clear();
     images.clear();
   };
 }

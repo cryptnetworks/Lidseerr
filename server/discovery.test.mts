@@ -1,0 +1,323 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { application, connection } from './server.mts';
+import { migrate, token } from './database.mts';
+import { previewRead } from '../tools/preview-catalog.mts';
+import type { Read } from './service.mts';
+import type { Music } from '../shared/contracts.mts';
+
+const host = '127.0.0.1:5056',
+  origin = 'http://' + host;
+async function fixture(t: test.TestContext, read: Read = previewRead) {
+  const db = new DatabaseSync(':memory:');
+  const code = token();
+  migrate(db, code);
+  const app = await application(db, origin, {
+    base: 'http://127.0.0.1:8686/',
+    read,
+  });
+  t.after(async () => {
+    await app.close();
+    db.close();
+  });
+  let cookie = '',
+    csrf = '';
+  const post = (
+    route: string,
+    payload: object,
+    remoteAddress = '127.0.0.1',
+    proof = csrf,
+  ) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/v1/' + route,
+      remoteAddress,
+      headers: { host, origin, cookie, 'x-csrf-token': proof },
+      payload,
+    });
+  assert.equal((await post('album', {})).statusCode, 401);
+  const signup = await post('signup', {
+    code,
+    username: 'listener',
+    password: token(),
+  });
+  cookie = String(signup.headers['set-cookie']).split(';')[0];
+  db.exec("UPDATE users SET role='listener'");
+  csrf = (
+    await app.inject({ url: '/api/v1/session', headers: { host, cookie } })
+  ).json().csrf;
+  const discover = (query = '', artist = '', address?: string) =>
+    post('discover', { source: 'Lidarr', query, artist }, address);
+  return { post, discover, db, app, headers: { host, cookie } };
+}
+const selection = (item: Music) => ({
+  source: 'Lidarr',
+  id: item.id,
+  group: item.mbid ?? '',
+  artist: item.artistMbid ?? '',
+});
+
+test('listener goes from recent additions or search to the same verified album, with each recheck reading fresh evidence', async (t) => {
+  let reads = 0;
+  const { discover, post } = await fixture(t, async (path, p) => {
+    if (path === 'trackfile') reads++;
+    return previewRead(path, p);
+  });
+  const feed = (await discover()).json();
+  assert.ok(
+    feed.shelves.some(
+      (s: { title: string }) => s.title === 'Recently Added Artists',
+    ),
+  );
+  const artists = (await discover('Soft Focus')).json().shelves[0].items;
+  assert.equal(artists.length, 2);
+  assert.notEqual(artists[0].mbid, artists[1].mbid);
+  assert.notEqual(artists[0].detail, artists[1].detail);
+  const fromArtist = (await discover('', artists[0].id)).json().shelves[0];
+  assert.equal(fromArtist.title, 'Discography');
+  const item: Music = fromArtist.items.find(
+    (m: Music) => m.title === 'Winter Sky',
+  );
+  const direct = (await discover('Winter Sky')).json().shelves[0].items;
+  assert.equal(direct.length, 2);
+  assert.equal(item.mbid, direct[0].mbid);
+  for (const album of [item, direct[0]]) {
+    const status = (await post('album', selection(album))).json();
+    assert.equal(status.state, 'partial');
+    assert.equal(status.edition, 'Deluxe');
+    assert.equal(status.covered, 4);
+    assert.equal(status.tracks.length, 6);
+    assert.equal(status.tracks[4].hasFile, false);
+    assert.ok(status.observedAt);
+  }
+  assert.equal(reads, 2);
+  const byName = async (name: string) => {
+    const result = (await discover(name)).json();
+    return (await post('album', selection(result.shelves[0].items[0]))).json();
+  };
+  assert.equal((await byName('Long Way')).state, 'imported');
+  const ep = await byName('Ocean Drive');
+  assert.equal(ep.profile, 'excluded');
+  assert.equal(ep.state, 'missing');
+  assert.equal((await byName('Mirror Lake')).state, 'unknown');
+});
+
+test('selection must bind to the artist, release group, source and session before any new upstream reads', async (t) => {
+  let reads = 0;
+  const { discover, post, db } = await fixture(t, async (path, p) => {
+    reads++;
+    return previewRead(path, p);
+  });
+  for (const invalid of [
+    'https://not-needed.invalid',
+    'mbid:abc',
+    '\tquery',
+    'a'.repeat(101),
+  ])
+    assert.equal((await discover(invalid)).statusCode, 400);
+  assert.equal((await discover('', '123')).statusCode, 404);
+  assert.equal(reads, 0);
+  const [one, two] = (await discover('Winter Sky')).json().shelves[0].items;
+  const body = selection(one);
+  const before = reads;
+  assert.equal(
+    (await post('album', body, undefined, 'invalid')).statusCode,
+    403,
+  );
+  for (const change of [
+    { id: two.id },
+    { group: two.mbid },
+    { artist: two.artistMbid },
+  ])
+    assert.equal((await post('album', { ...body, ...change })).statusCode, 404);
+  for (const change of [
+    { source: 'Plex' },
+    { url: 'http://localhost' },
+    { id: '../1' },
+  ])
+    assert.equal((await post('album', { ...body, ...change })).statusCode, 400);
+  db.exec('DELETE FROM sessions');
+  assert.equal((await post('album', body)).statusCode, 401);
+  assert.equal(reads, before);
+});
+
+test('cached searches expire, failed refreshes never serve stale matches and retry recovers', async (t) => {
+  let unavailable = false,
+    loads = 0;
+  const { discover } = await fixture(t, async (route, params) => {
+    if (route.endsWith('/lookup')) {
+      if (route === 'album/lookup') loads++;
+      if (unavailable) throw Error('secret-token');
+    }
+    return previewRead(route, params);
+  });
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const query = () => discover('Rain Check');
+  assert.equal((await query()).json().shelves.length, 1);
+  assert.equal((await query()).statusCode, 200);
+  assert.equal(loads, 1);
+  now += 60001;
+  unavailable = true;
+  const failed = await query();
+  assert.equal(failed.statusCode, 502);
+  assert.doesNotMatch(failed.body, /secret-token|Rain Check/);
+  const local = (await discover('Winter Sky')).json();
+  assert.ok(local.lookupUnavailable && local.limited);
+  unavailable = false;
+  assert.ok(!(await discover('Winter Sky')).json().limited);
+  assert.equal((await query()).json().shelves.length, 1);
+  assert.equal(loads, 5);
+  assert.deepEqual((await discover('Unmatched')).json().shelves, []);
+});
+
+test('coalesces identical searches and rejects a fifth simultaneous lookup', async (t) => {
+  let release!: () => void, ready!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  let calls = 0;
+  const { discover } = await fixture(t, async (route, params) => {
+    if (route === 'artist/lookup') {
+      if (++calls === 4) ready();
+      await gate;
+    }
+    return previewRead(route, params);
+  });
+  const pending = Promise.all(
+    ['A', 'A', 'B', 'C', 'D'].map(async (query) => discover(query)),
+  );
+  await started;
+  try {
+    assert.equal((await discover('E')).statusCode, 429);
+  } finally {
+    release();
+  }
+  assert.equal(calls, 4);
+  assert.ok((await pending).every((r) => r.statusCode === 200));
+});
+
+test('account lookup budget applies across IPs and the 64-entry cache evicts old queries', async (t) => {
+  let first = 0;
+  const { discover, db } = await fixture(t, async (route, params) => {
+    if (route === 'album/lookup' && params?.term === 'query0') first++;
+    return previewRead(route, params);
+  });
+  for (let i = 0; i < 30; i++)
+    assert.equal((await discover('query' + i)).statusCode, 200);
+  assert.equal((await discover('other', '', '192.0.2.4')).statusCode, 429);
+  // Separate accounts can fill the shared cache inside one TTL.
+  for (const start of [30, 50]) {
+    db.prepare(
+      'INSERT INTO users(username,password,role) SELECT ?,password,role FROM users WHERE id=1',
+    ).run('listener' + start);
+    db.exec('UPDATE sessions SET userId=(SELECT max(id) FROM users)');
+    for (let i = start; i < start + 20; i++)
+      assert.equal((await discover('query' + i)).statusCode, 200);
+  }
+  assert.equal((await discover('query0')).statusCode, 200);
+  assert.equal(first, 2);
+});
+
+test('Lidarr lookup transport confines routes and artwork to the approved origin', async (t) => {
+  const key = token();
+  let calls = 0;
+  const server = createServer((req, res) => {
+    calls++;
+    assert.equal(req.method, 'GET');
+    assert.equal(req.headers['x-api-key'], key);
+    assert.ok(!req.url?.includes(key));
+    if (req.url?.startsWith('/api/v1/mediacover/')) {
+      res.writeHead(302, { Location: '/private' });
+      res.end();
+      return;
+    }
+    assert.equal(req.url, '/api/v1/artist/lookup?term=A+%26+B');
+    res.end('[]');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const read = connection('http://127.0.0.1:' + addr.port + '/', key);
+  assert.deepEqual(await read('artist/lookup', { term: 'A & B' }), []);
+  await assert.rejects(read('album/lookup', { term: 'A', url: 'other' }));
+  await assert.rejects(read('album', { foreignAlbumId: '../7' }));
+  await assert.rejects(read('artist/lookup', { term: 'mbid:bad' }));
+  await assert.rejects(read('mediacover/album/4/cover.jpg'));
+  assert.equal(calls, 2);
+});
+
+test('album art is bound to an observed local ID and validates image bytes before returning them', async (t) => {
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const calls: string[] = [];
+  const { app, discover, headers } = await fixture(t, async (route, p) => {
+    if (route.startsWith('mediacover/')) {
+      calls.push(route);
+      return route.includes('/10/')
+        ? image
+        : Buffer.from('<html>private content</html>');
+    }
+    if (route === 'album/lookup') {
+      const data = (await previewRead(route, p)) as object[];
+      return data.map((item) => ({
+        ...item,
+        images: [{ coverType: 'cover', url: 'https://private.invalid/secret' }],
+      }));
+    }
+    return previewRead(route, p);
+  });
+  const get = (url: string) => app.inject({ url, headers });
+  assert.equal((await get('/api/v1/art/Lidarr-album-10')).statusCode, 404);
+  const response = await discover('Winter Sky');
+  assert.doesNotMatch(response.body, /private|secret/);
+  const [one, two] = response.json().shelves[0].items;
+  const good = await get(one.art);
+  assert.equal(good.headers['content-type'], 'image/jpeg');
+  assert.equal(good.headers['cache-control'], 'no-store');
+  assert.deepEqual(good.rawPayload, image);
+  const invalid = await get(two.art);
+  assert.equal(invalid.statusCode, 404);
+  assert.doesNotMatch(invalid.body, /private/);
+  assert.deepEqual(calls, [
+    'mediacover/album/10/cover.jpg',
+    'mediacover/album/18/cover.jpg',
+  ]);
+});
+
+test('metadata lookup transport sets a finite deadline and rejects oversized responses', async (t) => {
+  const signals: AbortSignal[] = [];
+  const timeout = t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    assert.equal(ms, 10000);
+    const signal = AbortSignal.abort(
+      new DOMException('Timed out', 'TimeoutError'),
+    );
+    signals.push(signal);
+    return signal;
+  });
+  const read = connection('http://127.0.0.1:8686/', token());
+  await assert.rejects(read('artist/lookup', { term: 'Soft Focus' }), {
+    name: 'TimeoutError',
+  });
+  assert.equal(signals.length, 1);
+  timeout.mock.restore();
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(new Uint8Array(4_000_001)),
+  );
+  await assert.rejects(
+    read('album/lookup', { term: 'Soft Focus' }),
+    /size limit/,
+  );
+});

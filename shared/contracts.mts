@@ -35,6 +35,25 @@ export type Music = {
   art?: string;
   genres?: string[];
   mbid?: string;
+  artistMbid?: string;
+  localId?: string;
+  secondaryTypes?: string[];
+};
+export type AlbumStatus = {
+  state: 'unknown' | 'missing' | 'partial' | 'imported';
+  observedAt?: number;
+  profile: 'unknown' | 'allowed' | 'excluded' | 'unsupported';
+  tracks: {
+    title: string;
+    disc: number;
+    number: string;
+    duration?: number;
+    hasFile?: boolean;
+  }[];
+  covered?: number;
+  expected?: number;
+  edition?: string;
+  reason?: 'unavailable' | 'ambiguous' | 'identity' | 'unconfigured';
 };
 export type Shelf = { title: string; items: Music[] };
 export type Discovery = {
@@ -42,6 +61,7 @@ export type Discovery = {
   source?: Source;
   shelves: Shelf[];
   limited?: boolean;
+  lookupUnavailable?: boolean;
 };
 
 export type Choice = { id: string; name: string };

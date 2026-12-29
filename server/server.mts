@@ -3,6 +3,7 @@ import { acquireLock } from './lock.mts';
 import { inspectLidarr } from './lidarr-setup.mts';
 import { registerJobs } from './jobs.mts';
 import { lidarrCatalog, registerDiscover } from './discover.mts';
+import { validSearch } from './lookup.mts';
 import {
   mediaCandidates,
   type MediaCandidate,
@@ -23,16 +24,28 @@ export function connection(address: string, key: string, http = false): Read {
   const url = privateDestination(address, key, http);
   return async (route, params) => {
     const catalog = route === 'artist';
+    const oneParam = Object.keys(params ?? {}).length === 1;
+    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+    const term = params?.term ?? '';
+    const lookup =
+      (route === 'artist/lookup' || route === 'album/lookup') &&
+      oneParam &&
+      (validSearch(term) ||
+        (route === 'artist/lookup' &&
+          term.startsWith('mbid:') &&
+          uuid.test(term.slice(5))));
     const albums =
       route === 'album' &&
-      /^[1-9]\d{0,8}$/.test(params?.artistId ?? '') &&
-      Object.keys(params ?? {}).length === 1;
+      oneParam &&
+      (/^[1-9]\d{0,8}$/.test(params?.artistId ?? '') ||
+        uuid.test(params?.foreignAlbumId ?? ''));
     const art =
       /^mediacover\/(artist\/[1-9]\d{0,8}\/(fanart|poster)|album\/[1-9]\d{0,8}\/cover)\.jpg$/.test(
         route,
       );
     if (
       !catalog &&
+      !lookup &&
       !albums &&
       !art &&
       !/^(system\/status|rootfolder|qualityprofile|metadataprofile|queue|album\/\d+|track|trackfile|manualimport)$/.test(
@@ -44,12 +57,20 @@ export function connection(address: string, key: string, http = false): Read {
     endpoint.search = new URLSearchParams(params).toString();
     const response = await fetch(endpoint, {
       redirect: 'error',
-      signal: AbortSignal.timeout(catalog ? 90000 : albums ? 60000 : 10000),
+      signal: AbortSignal.timeout(
+        catalog ? 90000 : albums && params?.artistId ? 60000 : 10000,
+      ),
       headers: { 'X-Api-Key': key },
     });
     const data = await bytes(
       response,
-      catalog ? 64_000_000 : route === 'album' ? 12_000_000 : 2_000_000,
+      catalog
+        ? 64_000_000
+        : route === 'album'
+          ? 12_000_000
+          : lookup
+            ? 4_000_000
+            : 2_000_000,
     );
     if (art)
       return response.headers.get('content-type')?.split(';')[0] ===
@@ -161,11 +182,13 @@ export async function application(
   const requireUser = accounts(app, db, endpoint.protocol === 'https:');
   registerJobs(app, db, (req) => requireUser(req, 'admin'));
   const setup = setupRegistry(db, lidarr, candidates);
-  const replace = registerDiscover(app, requireUser, [
-    ...media,
-    ...setup.libraries,
-    ...(catalog ? [catalog.library] : []),
-  ]);
+  const replace = registerDiscover(
+    app,
+    requireUser,
+    [...media, ...setup.libraries, ...(catalog ? [catalog.library] : [])],
+    catalog,
+    setup.metadataProfile,
+  );
   setup.register(app, requireUser, replace);
   let busy = false;
   function snapshot(admin: boolean) {

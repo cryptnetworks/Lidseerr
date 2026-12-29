@@ -272,5 +272,12 @@ export function setupRegistry(
       );
     });
   }
-  return { libraries, register };
+  function metadataProfile() {
+    if (!current('Lidarr')) return;
+    const id = db
+      .prepare('SELECT metadataProfileId FROM settings WHERE id=1')
+      .get()?.metadataProfileId;
+    return typeof id === 'number' ? id : undefined;
+  }
+  return { libraries, register, metadataProfile };
 }
