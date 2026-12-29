@@ -1,3 +1,4 @@
+import { queueChannels } from './channels.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type {
@@ -107,6 +108,7 @@ function publish(
     SELECT id,? FROM users WHERE enabled=1 AND id IN (
       SELECT owner FROM requests WHERE id=? UNION SELECT userId FROM followers WHERE requestId=?)`,
   ).run(notice.id, id, id);
+  queueChannels(db, Number(notice.id), event, now);
   if (settings.webhook && (event === 'hold' || event === 'recovered')) {
     // A recovery message belongs only to an alert actually sent to staff.
     if (

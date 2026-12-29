@@ -61,3 +61,7 @@ For M6, approve the synthetic Winter Sky request and select **Delivery → Reche
 For M7, use a disposable second account in **People**. Apply **Trusted listener** with a custom limit, review and save. Reopen the dialog and press Escape to check focus return. In **Service health**, test Lidarr and open a specific service in Setup. In **Activity**, filter by Configuration and your username. Check that the connection test appears without the member edits. On mobile use **More** to navigate. These three screens use local components and the existing shared controls.
 
 Desktop and phone checks during M2 used the same client with a disposable account and live read-only Lidarr data. Source switching, failure feedback and keyboard focus return were checked separately with synthetic data. No personal library screenshots are distributed.
+
+## Settings
+
+[Seerr Settings](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275/src/components/Settings) informed the section order, service fields and notification picker in `web/Settings.tsx`, `web/Setup.tsx`, `web/Channels.tsx` and `web/Metadata.tsx`. Lidseerr supplies its own forms, validation, roles, request policies and transport adapters. See the [field guide](settings.md) for music-specific choices and deployment boundaries.

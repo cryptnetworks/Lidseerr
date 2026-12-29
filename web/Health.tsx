@@ -272,9 +272,8 @@ export function Health({
           </div>
           {admin && (
             <p className="health-help">
-              To enable rotation, configure a second owner-only key file on the
-              server using the service’s <strong>_KEY_FILE_B</strong> setting
-              and restart Lidseerr. Keep credentials out of the browser.
+              Use Configure to edit a server or replace its credential. Rotate
+              key switches between two files supplied by the server operator.
             </p>
           )}
         </>

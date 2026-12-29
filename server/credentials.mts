@@ -1,5 +1,6 @@
+import { preferences } from './preferences.mts';
 import type { DatabaseSync } from 'node:sqlite';
-import type { Source } from '../shared/contracts.mts';
+import type { SetupService, Source } from '../shared/contracts.mts';
 import { digest } from './database.mts';
 import {
   candidate,
@@ -7,6 +8,13 @@ import {
   mediaScope,
   type MediaCandidate,
 } from './media.mts';
+import {
+  loadManaged,
+  removeManaged,
+  saveManaged,
+  validateConnection,
+} from './connection-store.mts';
+import { ApiError } from './auth.mts';
 import { secret } from './remote.mts';
 import type { Read } from './service.mts';
 import type { Write } from './submission.mts';
@@ -14,6 +22,25 @@ import { submissionWriter } from './submission-worker.mts';
 
 export type Integration = { base: string; read: Read; write?: Write };
 type Client = Integration | MediaCandidate;
+type Description = NonNullable<SetupService['connection']>;
+export type StagedConnection = {
+  client: Client;
+  scope: string;
+  persist: () => ReturnType<typeof saveManaged>;
+  activate: () => void;
+};
+export type ConnectionSettings = {
+  directory: string;
+  describe: (source: Source) => Description;
+  stage: (
+    source: Source,
+    url: string,
+    key: string,
+    allowHttp: boolean,
+  ) => StagedConnection;
+  disconnect: (name: Source) => () => void;
+  publish: (base: string) => boolean;
+};
 export type Slot = 'A' | 'B';
 type Slots = {
   current: Slot;
@@ -30,9 +57,32 @@ export type Rotations = Map<Source, Slots>;
 export function runtimeIntegrations(
   db: DatabaseSync,
   env: NodeJS.ProcessEnv,
-  connect: (base: string, key: string, http: boolean) => Read,
+  connect: (
+    base: string,
+    key: string,
+    http: boolean,
+    timeout?: () => number,
+  ) => Read,
+  directory?: string,
 ) {
+  const timeout = () => preferences(db).timeout * 1000;
   const rotations: Rotations = new Map();
+  const descriptions = new Map<Source, Description>();
+  const describe = (name: Source) =>
+    descriptions.get(name) ?? {
+      url: '',
+      managed: false,
+      allowHttp: false,
+      locked: false,
+    };
+  const originalBase = env.LIDARR_URL?.replace(/\/?$/, '/');
+  const saved = (name: Source) =>
+    directory ? loadManaged(db, directory, name) : undefined;
+  const disabled = (name: Source) =>
+    !!db
+      .prepare('SELECT 1 FROM disconnected_services WHERE source=?')
+      .get(name);
+  const configured = saved('Lidarr');
   function provision<T extends Client>(
     name: Source,
     scope: string,
@@ -74,17 +124,43 @@ export function runtimeIntegrations(
     return active;
   }
   let integration: Integration | undefined;
-  if (env.LIDARR_URL || env.LIDARR_KEY_FILE || env.LIDARR_SUBMISSION_URL) {
+  if (configured) {
+    const { url: base, key, allowHttp } = configured;
+    // A UI edit can never create a submission capability. A separately
+    // supplied write destination must match the saved URL on startup.
+    integration = {
+      base,
+      read: connect(base, key, allowHttp, timeout),
+      write: env.LIDARR_SUBMISSION_URL
+        ? submissionWriter(base, key, allowHttp, env.LIDARR_SUBMISSION_URL)
+        : undefined,
+    };
+    descriptions.set('Lidarr', {
+      url: base,
+      allowHttp,
+      managed: true,
+      locked: !!integration.write,
+    });
+  } else if (
+    !disabled('Lidarr') &&
+    (env.LIDARR_URL || env.LIDARR_KEY_FILE || env.LIDARR_SUBMISSION_URL)
+  ) {
     const file = env.LIDARR_KEY_FILE,
-      base = env.LIDARR_URL?.replace(/\/?$/, '/');
+      base = originalBase;
     if (!base || !file)
       throw Error('Provide LIDARR_URL and an owner-only LIDARR_KEY_FILE.');
     const http = env.ALLOW_PRIVATE_HTTP === '1',
       approved = env.LIDARR_SUBMISSION_URL;
     const make = (key: string): Integration => ({
       base,
-      read: connect(base, key, http),
+      read: connect(base, key, http, timeout),
       write: approved ? submissionWriter(base, key, http, approved) : undefined,
+    });
+    descriptions.set('Lidarr', {
+      url: base,
+      managed: false,
+      allowHttp: http && base.startsWith('http:'),
+      locked: !!approved,
     });
     // Long-lived workers retain the wrapper, never a superseded key.
     let active = provision('Lidarr', digest(base), file, make, (next) => {
@@ -98,20 +174,126 @@ export function runtimeIntegrations(
         : undefined,
     };
   }
+  // A saved replacement is authoritative, even when an old environment
+  // path still exists. Never read a retired key or send it to the new URL.
+  const providers = ['Plex', 'Jellyfin', 'Navidrome'] as const;
+  const operator = { ...env };
+  const managed: MediaCandidate[] = [];
+  for (const name of providers) {
+    const config = saved(name);
+    if (!config && !disabled(name)) continue;
+    const prefix = name.toUpperCase();
+    if (env[name === 'Plex' ? 'PLEX_SECTION_ID' : prefix + '_LIBRARY_ID'])
+      throw Error('A pinned library conflicts with a managed connection.');
+    delete operator[prefix + '_URL'];
+    delete operator[prefix + '_KEY_FILE'];
+    if (!config) continue;
+    managed.push(
+      candidate(name, config.url, config.key, '', config.allowHttp, timeout),
+    );
+    descriptions.set(name, {
+      url: config.url,
+      allowHttp: config.allowHttp,
+      managed: true,
+      locked: false,
+    });
+  }
   const candidates: MediaCandidate[] = mediaCandidates(
-    env,
+    operator,
     (name, url, file, section, http) => {
       const scope = mediaScope(name, url);
+      descriptions.set(name, {
+        url: url.replace(/\/?$/, '/'),
+        managed: false,
+        allowHttp: http && url.startsWith('http:'),
+        locked: !!section,
+      });
       return provision(
         name,
         scope,
         file,
-        (key) => candidate(name, url, key, section, http),
+        (key) => candidate(name, url, key, section, http, timeout),
         (next) => {
           candidates[candidates.findIndex((c) => c.name === name)] = next;
         },
       );
     },
   );
-  return { integration, candidates, rotations };
+  candidates.push(...managed);
+  candidates.sort(
+    (a, b) => providers.indexOf(a.name) - providers.indexOf(b.name),
+  );
+  function stage(
+    name: Source,
+    input: string,
+    key: string,
+    allowHttp: boolean,
+  ): StagedConnection {
+    if (!directory || describe(name).locked)
+      throw new ApiError(409, 'This service is pinned by the server operator.');
+    let client: Client, url: string;
+    try {
+      url = validateConnection(input, key, allowHttp);
+      client =
+        name === 'Lidarr'
+          ? { base: url, read: connect(url, key, allowHttp, timeout) }
+          : candidate(name, url, key, '', allowHttp, timeout);
+    } catch {
+      throw new ApiError(
+        400,
+        'Use a private IPv4 address, a valid port and a new service key. HTTP requires explicit approval.',
+      );
+    }
+    return {
+      client,
+      scope: 'read' in client ? digest(client.base) : client.scope,
+      persist: () => {
+        db.prepare('DELETE FROM disconnected_services WHERE source=?').run(
+          name,
+        );
+        return saveManaged(db, directory, name, { url, key, allowHttp });
+      },
+      activate() {
+        descriptions.set(name, {
+          url,
+          managed: true,
+          allowHttp,
+          locked: false,
+        });
+        rotations.delete(name);
+        if ('connect' in client) {
+          const index = candidates.findIndex((c) => c.name === name);
+          if (index === -1) candidates.push(client);
+          else candidates[index] = client;
+        }
+      },
+    };
+  }
+  function disconnect(name: Source) {
+    if (!directory || describe(name).locked || !describe(name).url)
+      throw new ApiError(409, 'This connection cannot be disconnected.');
+    const cleanup = removeManaged(db, directory, name);
+    // Remember the explicit disconnect so an old environment key doesn't
+    // silently restore the service after a restart.
+    db.prepare('INSERT OR IGNORE INTO disconnected_services VALUES(?)').run(
+      name,
+    );
+    return () => {
+      descriptions.delete(name);
+      rotations.delete(name);
+      const index = candidates.findIndex((c) => c.name === name);
+      if (index >= 0) candidates.splice(index, 1);
+      cleanup();
+    };
+  }
+  const settings: ConnectionSettings | undefined = directory
+    ? {
+        directory,
+        describe,
+        stage,
+        disconnect,
+        publish: (base) => base === originalBase,
+      }
+    : undefined;
+  return { integration, candidates, rotations, settings };
 }

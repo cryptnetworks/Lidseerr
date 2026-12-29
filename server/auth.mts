@@ -1,4 +1,5 @@
 import { argon2, randomBytes, timingSafeEqual } from 'node:crypto';
+import { preferences } from './preferences.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { digest, firstAdminPending, token, transaction } from './database.mts';
@@ -174,24 +175,26 @@ export function accounts(
   }
   app.get('/api/v1/session', async (req) => {
     const user = session(req);
-    return user
-      ? {
-          user: { id: user.id, username: user.username, role: user.role },
-          csrf: digest('csrf:' + req.cookies[name]),
-          ...(user.role === 'admin'
-            ? {
-                setupPending:
-                  db
-                    .prepare('SELECT setupComplete FROM settings WHERE id=1')
-                    .get()?.setupComplete !== 1,
-              }
-            : {}),
-        }
-      : firstAdminPending(db)
-        ? directLocal(req)
-          ? { setup: true }
-          : { setup: false, localSetupRequired: true }
-        : { setup: false };
+    const title = preferences(db).title;
+    const branding = title && title !== 'Lidseerr' ? { title } : {};
+    if (!user) {
+      if (!firstAdminPending(db)) return { ...branding, setup: false };
+      return directLocal(req)
+        ? { ...branding, setup: true }
+        : { ...branding, setup: false, localSetupRequired: true };
+    }
+    return {
+      ...branding,
+      user: { id: user.id, username: user.username, role: user.role },
+      csrf: digest('csrf:' + req.cookies[name]),
+      ...(user.role === 'admin'
+        ? {
+            setupPending:
+              db.prepare('SELECT setupComplete FROM settings WHERE id=1').get()
+                ?.setupComplete !== 1,
+          }
+        : {}),
+    };
   });
   app.post('/api/v1/signup', authLimit, async (req, reply) => {
     const firstAdmin = firstAdminPending(db);

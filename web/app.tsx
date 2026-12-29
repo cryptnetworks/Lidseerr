@@ -1,3 +1,4 @@
+import { Settings } from './Settings.tsx';
 import { Members } from './Members.tsx';
 import { Activity } from './Activity.tsx';
 import { Health } from './Health.tsx';
@@ -7,7 +8,13 @@ import { Setup } from './Setup.tsx';
 import { Requests } from './Requests.tsx';
 import { Discover } from './Discover.tsx';
 import { createRoot } from 'react-dom/client';
-import { useEffect, useState, type FormEvent } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type FormEvent,
+} from 'react';
 import {
   MusicalNoteIcon,
   HomeIcon,
@@ -24,6 +31,7 @@ import {
   QueueListIcon,
   ArrowRightStartOnRectangleIcon,
   ClockIcon,
+  Cog6ToothIcon,
   SignalIcon,
   ServerStackIcon,
 } from '@heroicons/react/24/outline';
@@ -31,13 +39,15 @@ import { request } from './api.mts';
 import type { Session, Source } from '../shared/contracts.mts';
 import './style.css';
 
+const Title = createContext('Lidseerr');
 function Brand() {
+  const title = useContext(Title);
   return (
     <div className="brand">
       <i aria-hidden="true">
         <MusicalNoteIcon />
       </i>
-      <strong>lidseerr</strong>
+      <strong title={title}>{title === 'Lidseerr' ? 'lidseerr' : title}</strong>
     </div>
   );
 }
@@ -291,7 +301,13 @@ function Account({ session }: { session: Session }) {
     </>
   );
 }
-function Shell({ session }: { session: Session }) {
+function Shell({
+  session,
+  onTitle,
+}: {
+  session: Session;
+  onTitle: (title: string) => void;
+}) {
   const admin = session.user.role === 'admin',
     staff = session.user.role !== 'listener';
   const [source, select] = useState<Source>();
@@ -314,6 +330,7 @@ function Shell({ session }: { session: Session }) {
     ...(admin
       ? [
           { name: 'People', icon: UsersIcon, view: Members },
+          { name: 'Settings', icon: Cog6ToothIcon, view: Settings },
           { name: 'Setup', icon: SignalIcon, view: Setup },
           { name: 'Activity', icon: ClockIcon, view: Activity },
         ]
@@ -358,6 +375,8 @@ function Shell({ session }: { session: Session }) {
   );
   function navigate(n: number, music = '', requestId?: number) {
     if (pages[n].view === Notifications) inbox.reload();
+    if (pages[n].view === Settings || pages[n].view === Setup)
+      select(undefined);
     configure(undefined);
     link(requestId);
     setTerm(music);
@@ -532,9 +551,15 @@ function Shell({ session }: { session: Session }) {
           inbox={inbox}
           linkedRequest={linkedRequest}
           initialSource={setupSource}
+          onTitle={onTitle}
+          openHealth={() => navigate(pages.findIndex((p) => p.view === Health))}
+          openPeople={() =>
+            navigate(pages.findIndex((p) => p.view === Members))
+          }
+          openSetup={() => navigate(pages.findIndex((p) => p.view === Setup))}
           configure={(service: Source) => {
             if (admin) {
-              navigate(pages.findIndex((p) => p.view === Setup));
+              navigate(pages.findIndex((p) => p.view === Settings));
               configure(service);
             }
           }}
@@ -574,6 +599,17 @@ function Shell({ session }: { session: Session }) {
   );
 }
 function App() {
+  const [title, update] = useState('Lidseerr');
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+  return (
+    <Title.Provider value={title}>
+      <SessionView onTitle={update} />
+    </Title.Provider>
+  );
+}
+function SessionView({ onTitle }: { onTitle: (value: string) => void }) {
   const [state, set] = useState<
     Session | { setup: boolean; localSetupRequired?: boolean }
   >();
@@ -581,7 +617,13 @@ function App() {
   useEffect(() => {
     const channel = new BroadcastChannel('lidseerr-session');
     channel.onmessage = () => location.reload();
-    void run(async () => set(await request('session')));
+    void run(async () => {
+      const next = await request<
+        NonNullable<typeof state> & { title?: string }
+      >('session');
+      onTitle(next.title ?? 'Lidseerr');
+      set(next);
+    });
     return () => channel.close();
   }, []);
   if (!state) return <main>{message || 'Loading Lidseerr…'}</main>;
@@ -600,7 +642,7 @@ function App() {
       </main>
     );
   return 'user' in state ? (
-    <Shell key={state.user.id} session={state} />
+    <Shell key={state.user.id} session={state} onTitle={onTitle} />
   ) : (
     <Login setup={state.setup} />
   );

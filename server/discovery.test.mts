@@ -395,3 +395,84 @@ test('metadata lookup transport sets a finite deadline and rejects oversized res
     /size limit/,
   );
 });
+
+test('hide requested and available use scoped evidence on home shelves, preserving searches', async (t) => {
+  const { db, discover, post } = await fixture(t);
+  db.exec("UPDATE users SET role='admin'");
+  const { check, revision } = (
+    await post('setup/check', { source: 'Lidarr' })
+  ).json();
+  assert.equal(
+    (
+      await post('setup/save', {
+        source: 'Lidarr',
+        check,
+        revision: String(revision),
+        root: '1',
+        metadata: '1',
+        quality: '1',
+        library: '',
+      })
+    ).statusCode,
+    200,
+  );
+  const home = async () =>
+    (await discover())
+      .json()
+      .shelves.flatMap((s: { items: Music[] }) => s.items)
+      .filter((m: Music) => m.kind === 'album') as Music[];
+  const groups = async () => (await home()).map((m) => m.mbid);
+  const albums = await home();
+  const partial = albums.find((m) => m.title === 'Winter Sky')!;
+  const complete = albums.find((m) => m.title === 'The Long Way Home')!;
+  assert.equal(
+    (await post('album', selection(complete))).json().state,
+    'imported',
+  );
+  assert.equal(
+    (await post('requests/create', { ...selection(partial), follow: '' }))
+      .statusCode,
+    200,
+  );
+  assert.deepEqual(
+    await groups(),
+    albums.map((m) => m.mbid),
+  );
+  db.exec('UPDATE preferences SET hideRequested=1,hideAvailable=1');
+  const filtered = await groups();
+  assert.ok(
+    !filtered.includes(complete.mbid) && !filtered.includes(partial.mbid),
+  );
+  assert.ok(filtered.length > 0);
+  assert.equal(
+    (await discover('Winter Sky')).json().shelves[0].items.length,
+    2,
+  );
+  db.exec("UPDATE request_context SET scope='other'");
+  assert.ok((await groups()).includes(partial.mbid));
+});
+test('private thumbnail caching keeps authorization, respects settings and can be cleared', async (t) => {
+  let loads = 0;
+  const { db, app, headers, post, discover } = await fixture(
+    t,
+    async (path, params) => {
+      if (path === 'artist' && !params)
+        return [
+          { id: 9, artistName: 'Example', images: [{ coverType: 'poster' }] },
+        ];
+      loads++;
+      return Buffer.from([255, 216, 255, 0, 1, 2]);
+    },
+  );
+  db.exec("UPDATE users SET role='admin';UPDATE preferences SET cacheImages=1");
+  const url = (await discover()).json().shelves[0].items[0].art;
+  const read = () => app.inject({ url, headers });
+  assert.equal((await read()).statusCode, 200);
+  assert.equal((await read()).statusCode, 200);
+  assert.equal(loads, 1);
+  assert.equal((await app.inject({ url, headers: { host } })).statusCode, 401);
+  const result = await post('preferences/cache', {});
+  assert.equal(result.json().images, 0);
+  assert.equal((await read()).statusCode, 200);
+  assert.equal(loads, 2);
+});

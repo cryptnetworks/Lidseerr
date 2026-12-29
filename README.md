@@ -2,7 +2,7 @@
 
 A self-hosted music request application for Lidarr, inspired by [Seerr](https://docs.seerr.dev/).
 
-**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Search Lidarr for artists and albums beyond the library, open a discography and [check which tracks have files](docs/media-libraries.md#verify-an-album-in-lidarr). Local accounts, invitations, roles, a four-service setup wizard, Import Assistance, [member policies and service health](docs/administration.md) and [filtered audit history](docs/audit.md) are included. Listeners can [request albums and EPs, follow requests and track decisions](docs/requests.md). Staff review requests and monitor approved deliveries. **Lidarr writes are off by default.** Lidseerr tracks queue activity and verified track files, links matching holds to Import Assistance and sends [in-app notifications](docs/notifications.md). Private Discord staff alerts are optional and disabled by default. Playback remains outside the app.
+**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Search Lidarr for artists and albums beyond the library, open a discography and [check which tracks have files](docs/media-libraries.md#verify-an-album-in-lidarr). Local accounts, invitations, roles, a four-service setup wizard, Import Assistance, [member policies and service health](docs/administration.md) and [filtered audit history](docs/audit.md) are included. Listeners can [request albums and EPs, follow requests and track decisions](docs/requests.md). Staff review requests and monitor approved deliveries. **Lidarr writes are off by default.** Lidseerr tracks queue activity and verified track files, links matching holds to Import Assistance and sends [in-app notifications](docs/notifications.md). [Settings](docs/settings.md) includes shared library preferences, job intervals and ten optional notification channels. External alerts are off by default. Playback remains outside the app.
 
 ## Run locally
 
@@ -18,7 +18,9 @@ pnpm start
 
 Run `pnpm init-db` only once. Open [Lidseerr directly on loopback](http://127.0.0.1:5056) or use a [same-port SSH tunnel](docs/authentication.md#first-sign-in). Create the first administrator with just a username and a password of 15–256 characters. First-account creation rejects forwarded HTTP requests. For HTTPS, set `PUBLIC_ORIGIN` after creating the account, restart with `pnpm start` and sign in again.
 
-On first administrator sign-in, follow **Setup** to test Lidarr, select a root folder and profiles, and choose which music libraries to share. Each service is optional. **Save** applies that service immediately. **Finish setup** opens Discover. You can return to Setup at any time. Follow the [four-service setup guide](docs/media-libraries.md) to prepare credentials before testing.
+Use **Setup** to connect Lidarr, Plex, Jellyfin or Navidrome directly. Enter the private IPv4 address, port and API key or Plex token. Choose **Test connection**, then select the Lidarr root folder and profiles or the music library to share. **Save** applies each service immediately. All services are optional. **Finish setup** opens Discover.
+
+To change connections later, open **Settings → Services** for Lidarr or the **Plex**, **Jellyfin** or **Navidrome** tab. See the [four-service setup guide](docs/media-libraries.md) for transport requirements, operator controls and disconnect behavior.
 
 Use **People** to generate a one-use invitation, share the code privately and have the recipient select **Use an invitation**. Invitations expire after 24 hours. Administrators can revoke unused codes. Changes to roles, access or invitations require an administrator sign-in within five minutes. Changing someone's access signs them out. Self-demotion and self-disablement are blocked.
 
@@ -33,9 +35,9 @@ Changing a password revokes other sessions. Sessions expire after 30 minutes idl
 
 ## Configuration
 
-[Connect Plex, Jellyfin or Navidrome](docs/media-libraries.md) using server-side files. Use only libraries intended for **every signed-in user**. A connected media server does not provide login or playback.
+Use only libraries intended for **every signed-in user**. Media connections do not provide login or playback. The server stores credentials entered in Settings in owner-only files under the private data directory. [Operator-supplied credentials](docs/media-libraries.md#optional-operator-configuration) remain supported.
 
-**Upgrading from schemas 1–6** requires a backup of the private data directory before starting. Startup migrates SQLite to schema 7 and preserves existing accounts, settings, grants, holds and request history. Unclaimed installations use the local first sign-in above, including those with expired setup codes. Hourly housekeeping expires automated check events after 30 days and other audit events after 90 days. Review pending deliveries before enabling writes. Reconfirm account-wide sharing for Navidrome if previously configured without a library ID. See [storage, rollback and worker readiness](docs/storage.md).
+**Upgrading from schemas 1–7** requires a backup of the stopped data directory. Startup migrates SQLite to schema 8 and preserves existing accounts, settings, grants, holds and request history. For all future backups, keep SQLite and the matching `managed-credentials/` directory together. Restoring a snapshot can revive invitations, sessions and queued deliveries. Follow the [backup and recovery guide](docs/storage.md) before reconnecting services.
 
 | Variable | Purpose |
 | --- | --- |
@@ -44,9 +46,9 @@ Changing a password revokes other sessions. Sessions expire after 30 minutes idl
 | PUBLIC_ORIGIN | Leave unset for first sign-in. For an HTTPS reverse proxy on the same host, use the exact HTTPS origin without a trailing slash, preserve its Host and keep the upstream private. |
 | LIDARR_URL | Optional operator-supplied Lidarr address. See the [integration guide](docs/import-assistance.md). |
 | Optional service-specific `*_KEY_FILE_B` | Second operator-provisioned path for [validated key rotation](docs/administration.md#rotate-a-music-service-credential). Leave unset for single-file operation. |
-| LIDARR_KEY_FILE | Optional owner-only file containing the API key. Required when configuring Lidarr. |
+| LIDARR_KEY_FILE | Owner-only key file for an operator-configured Lidarr connection. Omit for setup through the UI. |
 | DISCORD_WEBHOOK_FILE | Optional absolute path to an owner-only [staff webhook file](docs/notifications.md). Enabling staff alerts also requires an administrator action. |
-| LIDARR_SUBMISSION_URL | Leave unset for read-only access. An exact match with LIDARR_URL enables [album-only delivery](docs/requests.md#operator-safeguards) and can release queued approvals. |
+| LIDARR_SUBMISSION_URL | Leave unset for read-only access. An exact match with the active Lidarr base URL at startup locks connection editing, enables [album-only delivery](docs/requests.md#operator-safeguards) and can release queued approvals. |
 | PUBLIC_BACKDROPS | Optional. Use `random` for library-wide artist fanart or choose up to eight IDs such as `artist:12,album:45`. **Anyone who can reach sign-in can see the selected art. Random mode includes current and future artists.** Leave unset to use only the bundled concert scene. |
 
 The server binds to 127.0.0.1. Use plain HTTP only for local setup and development. The reverse proxy must terminate TLS for remote access. Login limits apply by username and connecting IP, so users sharing a proxy also share that limit. The unauthenticated `GET /health` endpoint checks database availability.
@@ -60,8 +62,6 @@ pnpm init-db "$HOME/.lidseerr-assistance/holds.sqlite"
 ```
 
 This copies the trusted preview database through SQLite backup, then adds accounts, invitations and sessions in a versioned transaction. It refuses to overwrite an existing application database. The old access code has no authority here. Create the first administrator and use the same Lidarr base URL to see the original holds. If you need to roll back, stop the new application and use the untouched original with the old version. New account and event changes do not transfer back.
-
-For ongoing backups, stop the application and copy the entire private data directory, including any SQLite sidecar files. Protect it as sensitive user data. Restoring a copy can restore sessions and unused invitations. Invalidate them before reopening access.
 
 ## Development
 
@@ -78,7 +78,7 @@ The client lives in `web/`, the API in `server/` and shared data contracts in `s
 
 ### Sign-in artwork
 
-With Lidarr configured, restart Lidseerr to load the selected artist fanart and album covers into memory. Only JPEGs up to 2 MB are accepted. Missing artwork falls back to the bundled scene when no selection loads. Multiple selections fade every six seconds unless reduced motion is enabled. Browsers load images from Lidseerr without contacting Lidarr or an external image service.
+Set `LIDARR_URL` to the exact active Lidarr base and explicitly set `PUBLIC_BACKDROPS`, then restart to load the selected artwork. A different destination selected in Settings cannot automatically publish art before sign-in. Only JPEGs up to 2 MB are accepted. Missing artwork falls back to the bundled scene when no selection loads. Multiple selections fade every six seconds unless reduced motion is enabled. Browsers load images from Lidseerr without contacting Lidarr or an external image service.
 
 Set `PUBLIC_BACKDROPS=random` and restart for automatic selection. Lidseerr reads the full artist list on startup and refreshes it hourly on demand. The catalog alone has a 64 MB limit and 90-second timeout. Sign-in remains available while it loads. Only artists with fanart enter the shuffle, including unmonitored artists. No remote image URLs from the catalog are followed.
 

@@ -1,0 +1,187 @@
+.channels {
+  container-type: inline-size;
+  font-size: 14px;
+}
+.channel-heading,
+.channel-actions,
+.channel-saved {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.channel-heading {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.channel-heading h2,
+.channel-heading h3 {
+  margin: 0;
+}
+.channel-heading h3 {
+  font-size: 18px;
+}
+.channel-heading span {
+  background: #374151;
+  color: var(--dim);
+  border-radius: 16px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.channel-heading .channel-live {
+  color: #a7f3d0;
+  background: #065f4688;
+}
+.channel-picker {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  padding: 18px 0;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.channel-picker button {
+  min-height: 44px;
+  padding: 8px 10px;
+  gap: 6px;
+  background: #11182780;
+  color: var(--dim);
+}
+.channel-picker button:hover {
+  background: var(--line);
+}
+.channel-picker button[aria-pressed='true'] {
+  background: #3730a380;
+  border-color: #818cf8;
+  color: white;
+}
+.channel-picker svg {
+  width: 17px;
+  height: 17px;
+}
+.channel-picker span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6ee7b7;
+  flex-shrink: 0;
+}
+.channels form {
+  max-width: none;
+}
+.channels form fieldset {
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  display: grid;
+  gap: 14px;
+}
+.channel-field {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+  grid-template-columns: minmax(145px, 1fr) minmax(0, 2fr);
+}
+.channel-field span {
+  padding-top: 10px;
+}
+.channel-field small {
+  display: inline-block;
+  margin-left: 8px;
+  color: #b6c1d2;
+  font-size: 12px;
+  font-weight: 400;
+}
+.channel-field input,
+.channel-field select,
+.channel-field textarea {
+  margin: 0;
+  min-height: 42px;
+  border-color: #64748b;
+}
+.channel-field textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 10px 12px;
+  background: #111827;
+  border: 1px solid #64748b;
+  border-radius: 6px;
+  color: white;
+  font:
+    14px/1.5 ui-monospace,
+    monospace;
+}
+.channel-field textarea::placeholder {
+  color: #b6bbc5;
+}
+.channel-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  min-height: 36px;
+}
+.channel-toggle input {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  flex: none;
+  accent-color: #6366f1;
+}
+.channel-saved {
+  background: #11182780;
+  padding: 14px;
+  border-radius: 8px;
+}
+.channel-saved svg {
+  color: var(--accent);
+}
+.channel-saved p {
+  flex: 1 1 220px;
+}
+.channels form .channel-events {
+  grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+  gap: 0 12px;
+}
+.channel-events legend {
+  padding: 0 0 4px;
+  font-weight: 650;
+}
+.channel-actions {
+  justify-content: flex-end;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.channel-actions button:disabled {
+  cursor: not-allowed;
+}
+@container (max-width: 710px) {
+  .channel-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 530px) {
+  .channel-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .channel-field span {
+    padding-top: 0;
+  }
+  .channel-toggle,
+  .channels button {
+    min-height: 44px;
+  }
+  .channel-actions button,
+  .channel-saved button {
+    flex: 1 0 auto;
+  }
+}
+@container (max-width: 300px) {
+  .channel-picker svg {
+    display: none;
+  }
+}

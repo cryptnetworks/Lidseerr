@@ -6,7 +6,7 @@
 
 1. Use a private local data directory owned by the service account. The default is `~/.lidseerr`. For a new installation, run `pnpm init-db` once. Start the [application](../README.md) with `PUBLIC_ORIGIN` unset. Use the same account and `LIDSEERR_DATA` directory for later commands.
 2. Open `http://127.0.0.1:PORT` directly. The default is [127.0.0.1:5056](http://127.0.0.1:5056). For a headless host, run `ssh -N -L 127.0.0.1:5056:127.0.0.1:5056 operator@server` on a trusted workstation and open the same address there. Substitute the SSH account and host and use the configured port on both ends. First-account creation rejects forwarded HTTP requests.
-3. Choose a username of 3–40 ASCII letters, digits, dots, dashes or underscores and a unique password of 15–256 characters. These are the only two fields required. The first successful registration permanently closes first-account creation. For HTTPS, set `PUBLIC_ORIGIN` now, restart the application, connect the proxy and sign in again. Service configuration in **Setup** is a separate step.
+3. Choose a username of 3–40 ASCII letters, digits, dots, dashes or underscores and a unique password of 15–256 characters. These are the only two fields required. The first successful registration permanently closes first-account creation. For HTTPS, set `PUBLIC_ORIGIN` now, restart the application, connect the proxy and sign in again. Connect shared music libraries through [Setup](media-libraries.md) or [Settings](settings.md). Use a trusted device and disable proxy body logging before entering service credentials.
 4. Sign in as an administrator and open **People** to issue one invitation per listener. Share the code privately. The recipient selects **Use an invitation** and chooses local credentials. The code expires after 24 hours or on first successful use. Revoke unused codes in **People**. New accounts receive listener permissions, including access to the shared music catalogs configured for this installation.
 
 ## Manage people
@@ -22,13 +22,13 @@ Sign in as an administrator within five minutes of changing access or managing i
 
 Trusted listener uses the listener role with an automatic approval grant. You can change that grant independently for any enabled member. Select **Review changes**, verify the account, preset, approval and [request limit](requests.md#request-limits-and-approval), then select **Save access**. Changes sign the member out on all devices. If another administrator edited the same account, refresh and review the latest values before saving again.
 
-To suspend access, select **Disabled** under **Account access** and confirm the change. Disabling preserves the role and request limit and removes automatic approval. Re-enable and save the account before editing any other permissions. Grant automatic approval again only if appropriate. Disabling or demoting an administrator also revokes their pending invitations.
+To suspend access, select **Disabled** under **Account access** and confirm the change. Disabling preserves the role and request limit and removes automatic approval. Re-enable and save the account before editing any other permissions. Grant automatic approval again only if appropriate. Disabling or demoting an administrator also revokes their pending invitations and deactivates their Web Push subscription.
 
 ## Request permissions
 
 In **My Requests → Request policy**, a recently signed-in administrator can set the default rolling seven-day allowance and manage automatic approval for enabled accounts, including their own. Changing your own grant signs you out. Use **People** to set an individual allowance for another member.
 
-The [notification inbox](notifications.md) shows updates for your requests and current follows. Staff can see sanitized [Import Assistance](import-assistance.md) diagnostics. Only administrators can scan the queue or repeat a read-only request or import check. Saving **Notifications → Alert settings** requires an administrator sign-in within the last five minutes.
+The [notification inbox](notifications.md) shows updates for your requests and current follows. Staff can see sanitized [Import Assistance](import-assistance.md) diagnostics. Only administrators can scan the queue or repeat a read-only request or import check. Changing service credentials, saving settings, testing a notification channel or managing a Web Push subscription requires an administrator sign-in within the last five minutes. Confirmed channel tests send real notifications to the saved destination.
 
 ## Session controls
 
@@ -39,17 +39,17 @@ The [notification inbox](notifications.md) shows updates for your requests and c
 
 ## Recover an existing administrator
 
-Recovery requires local control of the service account. The web API has no recovery endpoint. This command changes only the selected enabled administrator's password. It signs out **every account**, cancels **all outstanding invitations** and moves queued or leased submission jobs to review. Recovery disables Discord delivery, cancels queued alerts and marks in-flight sends uncertain. It preserves account roles, provider credentials, library settings and local housekeeping. It cannot create an account, promote a listener or reopen bootstrap.
+Recovery requires local control of the service account. The web API has no recovery endpoint. This command changes only the selected enabled administrator's password. It signs out **every account**, cancels **all outstanding invitations** and moves queued or leased submission jobs to review. Recovery disables external notification channels and the operator Discord webhook, deactivates Web Push subscriptions, cancels queued alerts and marks in-flight sends uncertain. It preserves account roles, provider credentials, library settings and local housekeeping. It cannot create an account, promote a listener or reopen bootstrap.
 
-1. Stop Lidseerr and any automatic restarts. Take an encrypted, consistent backup of the stopped data directory. Retain provider credential files separately. Confirm the database belongs to the service account and grants no group or other access.
+1. Stop Lidseerr and any automatic restarts. Take an encrypted [backup](storage.md#backup-and-restore) of the entire stopped data directory including `managed-credentials/`. Retain operator-provided credential files separately. Confirm the database belongs to the service account and grants no group or other access.
 2. From the checkout root, run the following command in a trusted interactive terminal as the service account. Replace `operator` with the existing administrator username.
 
    ```sh
    node server/recover.mts operator
    ```
 
-3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 7 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
-4. Restart with `LIDARR_SUBMISSION_URL` and `DISCORD_WEBHOOK_FILE` unset, sign in again and check **Activity** for the recovery event. Issue replacement invitations only as needed. Review permissions and reconcile outstanding work with Lidarr and the staff channel before enabling either integration again. Read-only progress checks can still verify imports. Recovery never replays a submission or uncertain alert.
+3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 8 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
+4. Restart with `LIDARR_SUBMISSION_URL` and `DISCORD_WEBHOOK_FILE` unset, sign in again and check **Activity** for the recovery event. Issue replacement invitations only as needed. Review permissions and reconcile outstanding work with Lidarr and staff destinations before re-enabling submissions or notifications. Administrators must subscribe their browsers again. Read-only progress checks can still verify imports. Recovery never replays a submission or uncertain alert.
 
 The application and recovery process coordinate through SQLite locking on the sibling `lidseerr.sqlite.lock` file. The file may remain after shutdown. The operating system releases its lock when the owner exits. Never delete it to bypass a running process. If recovery fails, check that the service has stopped, the private data directory and build version match, the administrator is enabled and the password entries match. Preserve the original database if a consistency check fails.
 

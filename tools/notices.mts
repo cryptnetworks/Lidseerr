@@ -10,7 +10,15 @@ const licenses = JSON.parse(
     encoding: 'utf8',
   }),
 );
-const reviewed = new Set(['MIT', 'OFL-1.1', 'BSD-3-Clause', 'ISC']);
+const reviewed = new Set([
+  'MIT',
+  'OFL-1.1',
+  'BSD-3-Clause',
+  'ISC',
+  'Apache-2.0',
+  'MIT-0',
+  'MPL-2.0',
+]);
 assert(
   Array.isArray(licenses.MIT) && licenses.MIT.length,
   'Expected runtime package inventory',

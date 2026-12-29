@@ -1,0 +1,152 @@
+.brand strong {
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  padding-block: 4px;
+}
+.brand i {
+  flex: none;
+}
+.settings-page {
+  max-width: 1280px;
+  margin: auto;
+}
+.settings-tabs {
+  display: flex;
+  gap: 4px 20px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  margin: 20px 0 32px;
+}
+.settings-tabs button {
+  background: none;
+  border: none;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  padding: 10px 1px;
+  color: #9ca3af;
+  white-space: nowrap;
+}
+.settings-tabs button:hover {
+  color: #fff;
+  border-color: #6b7280;
+}
+.settings-tabs button[aria-pressed='true'] {
+  color: #c4b5fd;
+  border-color: #8b5cf6;
+}
+.settings-select {
+  display: none;
+  margin: 20px 0 26px;
+}
+.settings-body {
+  max-width: 1040px;
+}
+.setting-form fieldset {
+  padding: 0;
+  border: none;
+  margin: 0;
+  min-width: 0;
+}
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  gap: 8%;
+  align-items: center;
+  padding: 22px 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.91rem;
+  overflow-wrap: anywhere;
+}
+.setting-row strong {
+  font-weight: 550;
+}
+.setting-row p,
+.setting-actions p {
+  font-size: 0.85rem;
+  color: #aab5c5;
+  margin: 5px 0 0;
+}
+.setting-row :is(input, select) {
+  max-width: 410px;
+  margin: 0;
+}
+.setting-row input[readonly] {
+  background: #1f2937;
+  color: #cbd5e1;
+  border-color: #475569;
+}
+.setting-row input[type='number'] {
+  max-width: 110px;
+}
+.setting-row input[role='switch'] {
+  appearance: none;
+  width: 44px;
+  min-height: 24px;
+  height: 24px;
+  border-radius: 14px;
+  border: 0;
+  cursor: pointer;
+  padding: 2px;
+  background: #4b5563;
+  display: flex;
+  align-items: center;
+}
+.setting-row input[role='switch']:checked {
+  background: #6366f1;
+}
+.setting-row input[role='switch']::before {
+  content: '';
+  background: white;
+  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+}
+.setting-row input[role='switch']:checked::before {
+  margin-left: auto;
+}
+.setting-actions,
+.setting-cache {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.setting-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  margin-bottom: 32px;
+}
+.setting-actions button:disabled {
+  cursor: default;
+}
+.setting-form h2,
+.settings-body > h2 {
+  font-size: 1.3rem;
+  font-weight: 600;
+  margin: 24px 0 16px;
+}
+@media (max-width: 760px) {
+  .settings-tabs {
+    display: none;
+  }
+  .settings-select {
+    display: block;
+  }
+  .setting-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 16px 0;
+  }
+  .setting-row:has([role='switch']) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .setting-actions {
+    justify-content: flex-end;
+  }
+}
+.setting-form {
+  max-width: none;
+}

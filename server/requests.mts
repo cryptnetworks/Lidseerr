@@ -14,6 +14,7 @@ import { ApiError, body, deny } from './auth.mts';
 import { transaction } from './database.mts';
 import { notifyDecision } from './notifications.mts';
 import { progressFor } from './progress.mts';
+import { preferences } from './preferences.mts';
 import { editMember, parseLimit, weeklyLimit } from './member-policy.mts';
 import { enqueue } from './jobs.mts';
 
@@ -137,11 +138,14 @@ export function registerRequests(
   }
 
   function status(actor: User, group: string): RequestState {
+    const { allowEP, allowPartial } = preferences(db);
     return {
       active: active(actor, group),
       quota: quota(actor),
       configured: !!services.config(),
       enabled: services.enabled,
+      allowEP,
+      allowPartial,
     };
   }
 
@@ -246,6 +250,16 @@ export function registerRequests(
             409,
             'Album eligibility changed or could not be verified. Check again.',
           );
+        // Re-read after the upstream check and duplicate resolution. Existing
+        // requests may still be followed when new requests are restricted.
+        const { allowEP, allowPartial } = preferences(db);
+        if (!allowEP && type.toLowerCase() === 'ep')
+          throw new ApiError(409, 'EP requests are disabled for this library.');
+        if (!allowPartial && evidence.state === 'partial')
+          throw new ApiError(
+            409,
+            'Requests for partially imported albums are disabled.',
+          );
         const allowance = quota(actor);
         if (allowance.remaining === 0)
           throw new ApiError(429, 'No requests left in the last seven days.');
@@ -316,12 +330,13 @@ export function registerRequests(
     const history = db.prepare(
       'SELECT time,action,reason FROM request_history WHERE requestId=? ORDER BY rowid',
     );
+    const schedule = preferences(db);
     const items = rows.map(({ canWithdraw, requester, ...item }) => ({
       ...item,
       canWithdraw: !!canWithdraw,
       ...(review && requester ? { requester } : {}),
       ...(item.decision === 'approved'
-        ? { progress: progressFor(db, item.id, item.processing) }
+        ? { progress: progressFor(db, item.id, item.processing, schedule) }
         : {}),
       history: history.all(item.id) as RequestItem['history'],
     }));

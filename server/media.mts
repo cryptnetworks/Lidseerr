@@ -54,7 +54,13 @@ function musician(id: unknown, name: unknown, art: unknown): Music {
   };
 }
 
-function client(name: Provider, address: string, key: string, http: boolean) {
+function client(
+  name: Provider,
+  address: string,
+  key: string,
+  http: boolean,
+  timeout?: () => number,
+) {
   const base = privateDestination(address.replace(/\/?$/, '/'), key, http);
   const nav = name === 'Navidrome';
   async function send(
@@ -97,7 +103,7 @@ function client(name: Provider, address: string, key: string, http: boolean) {
       headers,
       body,
       redirect: 'error',
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(timeout?.() ?? 12000),
     });
     return bytes(response, image ? 2_000_000 : 4_000_000);
   }
@@ -129,8 +135,9 @@ export function mediaLibrary(
   key: string,
   section = '',
   http = false,
+  timeout?: () => number,
 ): Library {
-  const { get, send, nav } = client(name, address, key, http);
+  const { get, send, nav } = client(name, address, key, http, timeout);
   if (!nav && !libraryId(name, section))
     throw Error('Set a valid music library ID for ' + name);
   async function browse(query: string, artist: string) {
@@ -313,8 +320,9 @@ export function candidate(
   key: string,
   section: string,
   http: boolean,
+  timeout?: () => number,
 ): MediaCandidate {
-  const { base, get } = client(name, url, key, http);
+  const { base, get } = client(name, url, key, http, timeout);
   const defaultId = libraryId(name, section);
   if (section && !defaultId) throw Error('Invalid library ID for ' + name);
   const scope = mediaScope(name, base.href);
@@ -398,7 +406,7 @@ export function candidate(
       const selected = libraryId(name, id);
       if (!selected || (defaultId && defaultId !== selected))
         throw Error('Invalid music library selection.');
-      return mediaLibrary(name, url, key, selected, http);
+      return mediaLibrary(name, url, key, selected, http, timeout);
     },
   };
 }

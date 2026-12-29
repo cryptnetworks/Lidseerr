@@ -1,3 +1,4 @@
+import { providers } from '../shared/channels.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { ApiError, body } from './auth.mts';
@@ -22,10 +23,20 @@ const categories = {
   ],
   configuration: [
     'finish-setup',
+    'channel.save',
+    'channel.test',
+    'push.subscribe',
+    'push.unsubscribe',
+    'metadata.save',
+    'metadata.test',
+    'preferences',
+    'clear-cache',
     'request-quota',
     'staff-alerts',
     ...['Lidarr', 'Plex', 'Jellyfin', 'Navidrome'].flatMap((source) =>
-      ['test', 'configure', 'rotate'].map((action) => action + '-' + source),
+      ['test', 'configure', 'rotate', 'disconnect'].map(
+        (action) => action + '-' + source,
+      ),
     ),
   ],
   requests: [
@@ -136,6 +147,11 @@ function entity(db: DatabaseSync, row: Row, action: string) {
   }
   if (action === 'scan') return 'Import queue';
   if (action === 'invite' || action === 'revoke') return 'Invitation';
+  if (
+    action.startsWith('channel.') &&
+    providers.some((provider) => provider === key)
+  )
+    return key;
   if (action === 'staff-alerts') return 'Staff alerts';
   if (action === 'request-quota') return 'Weekly limit';
   if (actions.get(action) === 'configuration') return 'Setup';

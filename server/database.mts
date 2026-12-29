@@ -1,3 +1,6 @@
+import { createMetadataTables } from './metadata.mts';
+import { createChannelTables } from './channels.mts';
+import { createPreferenceTables } from './preferences.mts';
 import { createMemberPolicyTables } from './member-policy.mts';
 import { createNotificationTables } from './notifications.mts';
 import { DatabaseSync, backup } from 'node:sqlite';
@@ -125,13 +128,38 @@ function createAdministration(db: DatabaseSync) {
   `);
 }
 
+function createManagedConnections(db: DatabaseSync) {
+  createMetadataTables(db);
+  createChannelTables(db);
+  createPreferenceTables(db);
+  db.exec(`
+  CREATE TABLE push_key(id INTEGER PRIMARY KEY CHECK(id=1),credential TEXT NOT NULL) STRICT;
+  CREATE TABLE push_subscriptions(userId INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,credential TEXT NOT NULL,active INTEGER NOT NULL CHECK(active IN (0,1))) STRICT;
+  CREATE TRIGGER revoke_push AFTER UPDATE OF enabled,role ON users WHEN NEW.enabled=0 OR NEW.role<>'admin'
+    BEGIN UPDATE push_subscriptions SET active=0 WHERE userId=OLD.id; END;
+  `);
+  db.exec(`
+    CREATE TABLE disconnected_services(
+      source TEXT PRIMARY KEY CHECK(source IN ('Lidarr','Plex','Jellyfin','Navidrome'))
+    ) STRICT;
+    CREATE TABLE managed_connections(
+      source TEXT PRIMARY KEY CHECK(source IN ('Lidarr','Plex','Jellyfin','Navidrome')),
+      url TEXT NOT NULL,
+      allowHttp INTEGER NOT NULL CHECK(allowHttp IN (0,1)),
+      credential TEXT NOT NULL UNIQUE CHECK(length(credential)=64 AND credential NOT GLOB '*[^a-f0-9]*')
+    ) STRICT;
+    PRAGMA user_version=8;
+  `);
+}
+
 export function migrate(db: DatabaseSync, initialize = false) {
   db.exec(
     'PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;',
   );
   transaction(db, () => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (version === 7) return;
+    if (version === 8) return;
+    if (version === 7) return createManagedConnections(db);
     if (
       typeof version !== 'number' ||
       version < 0 ||
@@ -213,6 +241,7 @@ export function migrate(db: DatabaseSync, initialize = false) {
     db.exec(`DELETE FROM invitations WHERE issuer IS NULL;
       DROP INDEX IF EXISTS one_setup;
       PRAGMA user_version=7;`);
+    createManagedConnections(db);
   });
 }
 export function firstAdminPending(db: DatabaseSync) {

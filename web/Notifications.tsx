@@ -110,8 +110,8 @@ function Settings({ session }: { session: Session }) {
           <h2>Import alerts</h2>
           <p>
             Delay notifications until a matching issue persists for the selected
-            time. This applies to the in-app inbox and any private Discord staff
-            channel.
+            time. This delay applies to the in-app inbox and every channel
+            subscribed to import holds.
           </p>
           <p className="hint">
             Changes require signing in within the last five minutes.
@@ -159,47 +159,51 @@ function Settings({ session }: { session: Session }) {
                   defaultValue={data.grace}
                 />
               </label>
-              <label>
-                Discord staff alerts
-                <select
-                  name="enabled"
-                  defaultValue={data.enabled ? '1' : '0'}
-                  disabled={!data.configured}
-                >
-                  <option value="0">Disabled</option>
-                  <option value="1">Enabled</option>
-                </select>
-              </label>
-              {data.configured ? (
-                <p>
-                  Discord receives matching alerts and recoveries. Disabling
-                  alerts cancels queued messages.
-                </p>
-              ) : (
-                <p>
-                  Configure a private Discord webhook on the server to enable
-                  staff alerts.
-                </p>
+              {data.configured && (
+                <>
+                  {' '}
+                  <label>
+                    Operator-managed Discord alerts
+                    <select
+                      name="enabled"
+                      defaultValue={data.enabled ? '1' : '0'}
+                      disabled={!data.configured}
+                    >
+                      <option value="0">Disabled</option>
+                      <option value="1">Enabled</option>
+                    </select>
+                  </label>
+                  <p>
+                    The server webhook sends hold and recovery alerts
+                    separately. Enabling the same destination under Discord can
+                    cause duplicate messages.
+                  </p>
+                </>
               )}
               <Button type="submit" className="primary">
                 Save notification settings
               </Button>
             </fieldset>
           </form>
-          <dl className="hold-evidence">
-            <div>
-              <dt>Queued</dt>
-              <dd>{data.queued}</dd>
-            </div>
-            <div>
-              <dt>Failed</dt>
-              <dd>{data.failed}</dd>
-            </div>
-            <div>
-              <dt>Delivery uncertain</dt>
-              <dd>{data.uncertain}</dd>
-            </div>
-          </dl>
+          {data.configured && (
+            <>
+              <h3>Operator-managed Discord delivery</h3>
+              <dl className="hold-evidence">
+                <div>
+                  <dt>Queued</dt>
+                  <dd>{data.queued}</dd>
+                </div>
+                <div>
+                  <dt>Failed</dt>
+                  <dd>{data.failed}</dd>
+                </div>
+                <div>
+                  <dt>Delivery uncertain</dt>
+                  <dd>{data.uncertain}</dd>
+                </div>
+              </dl>
+            </>
+          )}
           {(data.failed > 0 || data.uncertain > 0) && (
             <p className="request-paused">
               Check the Discord channel and webhook settings. Delivery errors
@@ -236,3 +240,5 @@ export function Notifications({ session, inbox }: Props) {
     </div>
   );
 }
+
+export { Settings as AlertSettings };

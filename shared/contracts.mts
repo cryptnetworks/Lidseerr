@@ -16,7 +16,12 @@ export type Card = {
 
 export type Role = 'admin' | 'moderator' | 'listener';
 export type User = { username: string; role: Role; id: number };
-export type Session = { user: User; csrf: string; setupPending?: boolean };
+export type Session = {
+  title?: string;
+  user: User;
+  csrf: string;
+  setupPending?: boolean;
+};
 export type Holds = {
   configured: boolean;
   cards: Card[];
@@ -78,6 +83,12 @@ export type Selection = {
   library: string;
 };
 export type SetupService = {
+  connection?: {
+    url: string;
+    managed: boolean;
+    allowHttp: boolean;
+    locked: boolean;
+  };
   name: Source;
   configured: boolean;
   active: boolean;
@@ -153,6 +164,8 @@ export type RequestItem = {
   history: { time: number; action: string; reason: string }[];
 };
 export type RequestState = {
+  allowPartial?: boolean;
+  allowEP?: boolean;
   active?: {
     id: number;
     relation: RequestItem['relation'];
@@ -190,4 +203,31 @@ export type HealthStatus = {
     slot?: 'A' | 'B';
     alternate?: boolean;
   }[];
+};
+
+export type Preferences = {
+  revision: number;
+  title: string;
+  defaultSource: Source | '';
+  hideRequested: boolean;
+  hideAvailable: boolean;
+  cacheImages: boolean;
+  allowPartial: boolean;
+  allowEP: boolean;
+  dnsCacheEnabled: boolean;
+  dnsCacheForceMinTtl: number;
+  dnsCacheForceMaxTtl: number;
+  timeout: number;
+  pollMinutes: number;
+  libraryHours: number;
+};
+export type SystemSettings = {
+  preferences: Preferences;
+  origin: string;
+  sources: Source[];
+  images: number;
+  feeds: number;
+  writer: boolean;
+  version: string;
+  schema: number;
 };

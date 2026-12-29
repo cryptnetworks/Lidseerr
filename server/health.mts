@@ -72,7 +72,7 @@ export function registerHealth(
   db: DatabaseSync,
   authorize: (req: FastifyRequest, level: 'staff' | 'admin' | 'recent') => User,
   setup: ReturnType<typeof setupRegistry>,
-  lidarr: Integration | undefined,
+  currentLidarr: () => Integration | undefined,
   rotations: Rotations,
   ready: () => boolean,
   catalog: (name: Source) => number | undefined,
@@ -94,31 +94,33 @@ export function registerHealth(
     return {
       revision,
       ready: ready(),
-      writes: !!lidarr?.write,
+      writes: !!currentLidarr()?.write,
       jobs: jobCounts(db),
       deliveries,
       progress,
-      services: services.map(({ name, active, configured, verified }) => {
-        const health = db
-          .prepare(
-            'SELECT version,checked,healthy FROM service_health WHERE source=? AND scope=?',
-          )
-          .get(name, setup.scope(name) ?? null);
-        const raw = String(health?.version ?? verified?.version ?? '');
-        const credentials = rotations.get(name);
-        return {
-          name,
-          active,
-          configured,
-          version: /^\d{1,6}(?:\.\d{1,9}){2,3}$/.test(raw) ? raw : undefined,
-          checked: health ? Number(health.checked) : verified?.checked,
-          healthy: health ? !!health.healthy : verified ? true : undefined,
-          catalog: catalog(name),
-          ...(admin && configured
-            ? { slot: credentials?.current ?? 'A', alternate: !!credentials }
-            : {}),
-        };
-      }),
+      services: services.map(
+        ({ name, active, configured, verified, connection }) => {
+          const health = db
+            .prepare(
+              'SELECT version,checked,healthy FROM service_health WHERE source=? AND scope=?',
+            )
+            .get(name, setup.scope(name) ?? null);
+          const raw = String(health?.version ?? verified?.version ?? '');
+          const credentials = rotations.get(name);
+          return {
+            name,
+            active,
+            configured,
+            version: /^\d{1,6}(?:\.\d{1,9}){2,3}$/.test(raw) ? raw : undefined,
+            checked: health ? Number(health.checked) : verified?.checked,
+            healthy: health ? !!health.healthy : verified ? true : undefined,
+            catalog: catalog(name),
+            ...(admin && configured && !connection?.managed
+              ? { slot: credentials?.current ?? 'A', alternate: !!credentials }
+              : {}),
+          };
+        },
+      ),
     };
   }
   const route = '/api/v1/integrations';
@@ -173,7 +175,7 @@ export function registerHealth(
           const staged = rotate ? slots!.stage() : undefined;
           const client =
             staged?.client ??
-            (name === 'Lidarr' ? lidarr : setup.candidate(name));
+            (name === 'Lidarr' ? currentLidarr() : setup.candidate(name));
           if (!client) throw Error();
           const { version, library } = await probe(service, client);
           if (

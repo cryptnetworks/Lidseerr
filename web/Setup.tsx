@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   CheckCircleIcon,
   ChevronRightIcon,
   LockClosedIcon,
+  PencilSquareIcon,
+  SignalIcon,
   MusicalNoteIcon,
   ServerStackIcon,
   UserPlusIcon,
   ArrowPathIcon,
+  ExclamationTriangleIcon,
 } from '@heroicons/react/24/outline';
 import type {
   Choice,
@@ -19,6 +22,7 @@ import type {
 } from '../shared/contracts.mts';
 import { request } from './api.mts';
 import { Button, Alert, LoadingSpinner } from './components/Controls.tsx';
+import './setup-connections.css';
 
 type Check = { check: string; revision: number; options: Inspection };
 const description: Record<Source, string> = {
@@ -32,6 +36,7 @@ const description: Record<Source, string> = {
 };
 const steps = ['Lidarr', 'Media libraries', 'Review'];
 const empty: Selection = { root: '', quality: '', metadata: '', library: '' };
+const ports = { Plex: 32400, Jellyfin: 8920, Navidrome: 4533, Lidarr: 8686 };
 function status(service: SetupService) {
   return service.verified
     ? 'Verified'
@@ -42,22 +47,293 @@ function status(service: SetupService) {
         : 'Not configured';
 }
 
+type Endpoint = { host: string; port: string; ssl: boolean; base: string };
+
+function defaults(name: Source): Endpoint {
+  return { host: '', port: String(ports[name]), ssl: true, base: '' };
+}
+
+// Split pasted or saved addresses without normalizing alternate IP forms,
+// user information, escaped path separators or relative path components.
+function splitAddress(value: string, current: Endpoint): Endpoint | undefined {
+  const parts =
+    /^(?:(https?):\/\/)?((?:\d{1,3}\.){3}\d{1,3})(?::([1-9]\d{0,4}))?((?:\/[a-z0-9_-]+)*\/?)$/i.exec(
+      value.trim(),
+    );
+  if (!parts) return;
+  const [, scheme, host, port, path] = parts;
+  const ssl = scheme ? scheme.toLowerCase() === 'https' : current.ssl;
+  return {
+    host,
+    ssl,
+    port: port ?? (scheme ? (ssl ? '443' : '80') : current.port),
+    base: path.replace(/\/$/, ''),
+  };
+}
+
+function address({ host, port, ssl, base }: Endpoint) {
+  if (
+    !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) ||
+    !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
+    host
+      .split('.')
+      .some((part) => Number(part) > 255 || String(Number(part)) !== part) ||
+    !/^[1-9]\d{0,4}$/.test(port) ||
+    Number(port) > 65535 ||
+    !/^(?:\/[a-z0-9_-]+)*\/?$/i.test(base)
+  )
+    return;
+  const standard = ssl ? '443' : '80';
+  const url =
+    (ssl ? 'https://' : 'http://') +
+    host +
+    (port === standard ? '' : ':' + port) +
+    base;
+  return url.length <= 2048 ? url : undefined;
+}
+
+function ConnectionForm({
+  service,
+  initial,
+  busy,
+  cancel,
+  test,
+}: {
+  service: SetupService;
+  initial: string;
+  busy: boolean;
+  cancel: () => void;
+  test: (url: string, key: string, allowHttp: boolean) => void;
+}) {
+  const { name, configured } = service;
+  const id = useId();
+  const [server, setServer] = useState(
+    () => splitAddress(initial, defaults(name)) ?? defaults(name),
+  );
+  const [accepted, accept] = useState(false);
+  const [warning, warn] = useState('');
+  const secret = useRef<HTMLInputElement>(null);
+  const credential = name === 'Plex' ? 'token' : 'API key';
+  const { host, port, ssl, base } = server;
+  function change(fields: Partial<Endpoint>) {
+    setServer({ ...server, ...fields });
+    accept(false);
+    warn('');
+    if (secret.current) secret.current.value = '';
+  }
+  function paste(value: string) {
+    const parts = splitAddress(value, server);
+    if (parts) change(parts);
+    else {
+      change({ host: '' });
+      warn(
+        'Paste a private IPv4 URL without credentials, query strings or fragments.',
+      );
+    }
+  }
+  return (
+    <form
+      className="setup-connection"
+      autoComplete="off"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (busy || !secret.current) return;
+        const key = secret.current.value.trim();
+        secret.current.value = '';
+        const url = address(server);
+        if (!url)
+          return warn(
+            'Use a private IPv4 address, a port from 1 to 65535 and an optional path starting with /.',
+          );
+        if (!key) return warn('Enter a fresh ' + name + ' ' + credential + '.');
+        if (url.includes(key)) {
+          change(defaults(name));
+          return warn('Keep the ' + credential + ' out of the server URL.');
+        }
+        if (!ssl && !accepted)
+          return warn('Confirm the trusted LAN exception or use HTTPS.');
+        warn('');
+        test(url, key, !ssl && accepted);
+      }}
+    >
+      <div className="connection-fields">
+        <label htmlFor={id + 'host'}>Hostname or IP Address</label>
+        <div>
+          <div className="connection-host">
+            <span aria-hidden="true">{ssl ? 'https://' : 'http://'}</span>
+            <input
+              id={id + 'host'}
+              type="text"
+              inputMode="url"
+              required
+              value={host}
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={busy}
+              aria-describedby={id + 'help'}
+              placeholder="192.168.1.10"
+              onPaste={(event) => {
+                const text = event.clipboardData.getData('text').trim();
+                if (/[:/]/.test(text)) {
+                  event.preventDefault();
+                  paste(text);
+                }
+              }}
+              onChange={(event) => {
+                const text = event.target.value.trim();
+                if (/[:/]/.test(text) && text.length > host.length + 1)
+                  paste(text);
+                else change({ host: text });
+              }}
+              onBlur={() => {
+                if (/[:/]/.test(host)) paste(host);
+              }}
+            />
+          </div>
+          <p className="hint" id={id + 'help'}>
+            Use a private IPv4 address. Paste a full server URL to fill the
+            other fields.
+          </p>
+        </div>
+        <label htmlFor={id + 'port'}>Port</label>
+        <input
+          id={id + 'port'}
+          className="connection-port"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={65535}
+          step={1}
+          required
+          value={port}
+          disabled={busy}
+          onChange={(event) => change({ port: event.target.value })}
+        />
+        <label htmlFor={id + 'ssl'}>Use SSL</label>
+        <div className="confirm-sharing">
+          <input
+            id={id + 'ssl'}
+            type="checkbox"
+            checked={ssl}
+            disabled={busy}
+            onChange={(event) => {
+              const next = event.target.checked;
+              const standard =
+                name === 'Jellyfin' && port === (ssl ? '8920' : '8096');
+              change({
+                ssl: next,
+                port: standard ? (next ? '8920' : '8096') : port,
+              });
+            }}
+          />
+          <span className="hint">{ssl ? 'HTTPS' : 'HTTP'}</span>
+        </div>
+        {!ssl && (
+          <label className="confirm-sharing connection-http">
+            <input
+              type="checkbox"
+              checked={accepted}
+              required
+              disabled={busy}
+              onChange={(event) => accept(event.target.checked)}
+            />
+            <span>
+              Allow unencrypted HTTP on my trusted LAN.
+              <span>
+                Anyone monitoring this connection could read the {credential}.
+              </span>
+            </span>
+          </label>
+        )}
+        <label htmlFor={id + 'base'}>URL Base</label>
+        <div>
+          <input
+            id={id + 'base'}
+            type="text"
+            value={base}
+            spellCheck={false}
+            placeholder={'/' + name.toLowerCase()}
+            autoCapitalize="none"
+            autoComplete="off"
+            disabled={busy}
+            aria-describedby={id + 'base-help'}
+            onChange={(event) => change({ base: event.target.value.trim() })}
+          />
+          <p className="hint" id={id + 'base-help'}>
+            Leave blank unless the service runs under a path.
+          </p>
+        </div>
+        <label htmlFor={id + 'key'}>
+          {name} {credential}
+        </label>
+        <div>
+          <input
+            id={id + 'key'}
+            ref={secret}
+            required
+            type="password"
+            autoComplete="new-password"
+            spellCheck={false}
+            autoCapitalize="none"
+            disabled={busy}
+            aria-describedby={id + 'key-help'}
+            placeholder={'Enter ' + credential}
+            onChange={() => warn('')}
+          />
+          <p className="hint" id={id + 'key-help'}>
+            {configured
+              ? 'Enter a fresh ' +
+                credential +
+                ' to replace the saved connection.'
+              : 'The field clears after testing or changing the address.'}
+          </p>
+        </div>
+      </div>
+      {warning && <Alert>{warning}</Alert>}
+      <div className="connection-actions">
+        <Button
+          className="primary"
+          type="submit"
+          busy={busy}
+          disabled={!ssl && !accepted}
+        >
+          <SignalIcon />
+          Test connection
+        </Button>
+        {configured && (
+          <Button disabled={busy} onClick={cancel}>
+            Cancel
+          </Button>
+        )}
+        <p className="hint">
+          Test first, then save your selection. Changes require signing in
+          within the last five minutes.
+        </p>
+      </div>
+    </form>
+  );
+}
+
 function Options({
   title,
   choices,
   selected,
   change,
+  disabled,
 }: {
   title: string;
   choices: Choice[];
   selected: string;
   change: (id: string) => void;
+  disabled: boolean;
 }) {
   return (
     <label>
       {title}
       <select
         required
+        disabled={disabled}
         value={selected}
         onChange={(e) => change(e.target.value)}
       >
@@ -84,6 +360,7 @@ function Service({
   onSave,
   check,
   setCheck,
+  reload,
   busy,
   working,
 }: {
@@ -93,61 +370,120 @@ function Service({
   onSave: (state: SetupStatus) => void;
   check?: Check;
   setCheck: (value?: Check) => void;
+  reload: () => void;
   busy: boolean;
   working: (value: boolean) => void;
 }) {
-  const { name, configured, verified } = service;
+  const { name, configured, verified, connection } = service;
   const [values, setValues] = useState<Selection>(empty);
   const [error, warn] = useState('');
-  const [saved, confirm] = useState(false);
+  const [notice, notify] = useState('');
+  const [disconnecting, askDisconnect] = useState(false);
   const [sharing, allow] = useState(false);
+  // Only the address and opaque check receipt survive a successful test.
+  const [draft, edit] = useState<string>();
+  const editing =
+    connection && !connection.locked && (!configured || draft !== undefined);
+  const current = draft ?? connection?.url;
+  const http = current?.startsWith('http://');
   const options = check?.options;
-  const prefix = name.toUpperCase();
-  async function run(save: boolean) {
+
+  function reset(address?: string) {
+    edit(address);
+    setCheck(undefined);
+    allow(false);
+    setValues(empty);
+    warn('');
+    notify('');
+    askDisconnect(false);
+  }
+  async function test(pending: Promise<Check>, address?: string) {
+    working(true);
+    reset(address);
+    try {
+      const result = await pending;
+      if (result.revision !== revision)
+        throw Error('Another administrator changed setup. Reload this page.');
+      const settings = address ? empty : (verified?.selection ?? empty);
+      function match(choices: Choice[], id: string) {
+        return (
+          choices.find((c) => c.id === id)?.id ??
+          (choices.length === 1 ? choices[0].id : '')
+        );
+      }
+      const data = result.options;
+      setValues(
+        'folders' in data
+          ? {
+              ...empty,
+              root: match(data.folders, settings.root),
+              quality: match(data.quality, settings.quality),
+              metadata: match(data.metadata, settings.metadata),
+            }
+          : { ...empty, library: match(data.libraries, settings.library) },
+      );
+      setCheck(result);
+    } catch (e) {
+      warn(
+        e instanceof Error && !(e instanceof TypeError)
+          ? e.message
+          : 'Connection interrupted. Test the service again.',
+      );
+    } finally {
+      working(false);
+    }
+  }
+  async function save() {
+    if (!check || busy) return;
     working(true);
     warn('');
-    confirm(false);
     try {
-      if (save && check) {
-        const result = await request<SetupStatus>('setup/save', session, {
-          source: name,
-          revision: String(check.revision),
-          check: check.check,
-          ...values,
-        });
-        setCheck(undefined);
-        onSave(result);
-        confirm(true);
-      } else {
-        setCheck(undefined);
-        allow(false);
-        const result = await request<Check>('setup/check', session, {
-          source: name,
-        });
-        if (result.revision !== revision)
-          throw Error('Another administrator changed setup. Reload this page.');
-        const settings = verified?.selection ?? empty;
-        function match(choices: Choice[], id: string) {
-          return (
-            choices.find((c) => c.id === id)?.id ??
-            (choices.length === 1 ? choices[0].id : '')
-          );
-        }
-        const data = result.options;
-        setValues(
-          'folders' in data
-            ? {
-                ...empty,
-                root: match(data.folders, settings.root),
-                quality: match(data.quality, settings.quality),
-                metadata: match(data.metadata, settings.metadata),
-              }
-            : { ...empty, library: match(data.libraries, settings.library) },
-        );
-        setCheck(result);
-      }
+      const result = await request<SetupStatus>('setup/save', session, {
+        source: name,
+        revision: String(check.revision),
+        check: check.check,
+        ...values,
+      });
+      reset();
+      onSave(result);
+      notify(name + ' settings saved.');
     } catch (e) {
-      warn(e instanceof Error ? e.message : 'Could not check this service.');
+      reset(draft);
+      warn(
+        e instanceof Error && !(e instanceof TypeError)
+          ? e.message
+          : 'Could not confirm the save. Reload setup to check.',
+      );
+    } finally {
+      working(false);
+    }
+  }
+  async function disconnect() {
+    if (
+      busy ||
+      !configured ||
+      !connection ||
+      connection.locked ||
+      !disconnecting
+    )
+      return;
+    working(true);
+    warn('');
+    try {
+      const result = await request<SetupStatus>('setup/disconnect', session, {
+        source: name,
+        revision: String(revision),
+      });
+      reset();
+      onSave(result);
+      notify(name + ' disconnected. Request history is preserved.');
+    } catch (e) {
+      askDisconnect(false);
+      warn(
+        e instanceof Error && !(e instanceof TypeError)
+          ? e.message
+          : 'Could not confirm the disconnect. Reload setup to check.',
+      );
     } finally {
       working(false);
     }
@@ -158,6 +494,7 @@ function Service({
         title={title}
         choices={choices}
         selected={values[key]}
+        disabled={busy}
         change={(value) => {
           setValues({ ...values, [key]: value });
           allow(false);
@@ -173,16 +510,24 @@ function Service({
         </span>
         <div>
           <h2>{name}</h2>
-          <span className={verified ? 'verified' : ''}>
-            {status(service)}
-            {verified ? ' · ' + verified.version : ''}
+          <span className={(editing ? check : verified) ? 'verified' : ''}>
+            {editing && check
+              ? 'Ready to save'
+              : editing && configured
+                ? 'Editing connection'
+                : status(service)}
+            {verified && !editing ? ' · ' + verified.version : ''}
           </span>
         </div>
-        {configured && (
+        {configured && !editing && !disconnecting && (
           <Button
             busy={busy && !check}
             disabled={busy}
-            onClick={() => void run(false)}
+            onClick={() =>
+              void test(
+                request<Check>('setup/check', session, { source: name }),
+              )
+            }
           >
             <ArrowPathIcon />
             {check ? 'Test again' : 'Test connection'}
@@ -190,7 +535,7 @@ function Service({
         )}
       </div>
       <p>{description[name]}</p>
-      {verified && (
+      {verified && !editing && (
         <div className="saved-settings">
           <CheckCircleIcon />
           <div>
@@ -199,38 +544,121 @@ function Service({
           </div>
         </div>
       )}
-      {configured ? (
+      {connection ? (
+        editing && !check ? (
+          <ConnectionForm
+            service={service}
+            initial={draft ?? connection.url}
+            busy={busy}
+            cancel={() => reset()}
+            test={(url, key, allowHttp) =>
+              void test(
+                request<Check>('setup/connection', session, {
+                  source: name,
+                  url,
+                  key,
+                  allowHttp: allowHttp ? '1' : '0',
+                  revision: String(revision),
+                }),
+                url,
+              )
+            }
+          />
+        ) : (
+          <div className="connection-saved">
+            {http ? (
+              <ExclamationTriangleIcon className="connection-warning" />
+            ) : (
+              <LockClosedIcon />
+            )}
+            <div>
+              <strong>{current}</strong>
+              <p className="hint">
+                {editing
+                  ? 'Tested connection · Save below to apply changes.'
+                  : connection.locked
+                    ? 'The operator has locked this connection.'
+                    : connection.managed
+                      ? 'Saved in Lidseerr'
+                      : 'Configured by the operator'}
+                {http && <span> · Unencrypted HTTP</span>}
+              </p>
+            </div>
+            {!connection.locked && !disconnecting && (
+              <div className="connection-buttons">
+                <Button
+                  disabled={busy}
+                  onClick={() => reset(draft ?? connection.url)}
+                >
+                  <PencilSquareIcon />
+                  Edit connection
+                </Button>
+                {configured && !check && (
+                  <Button
+                    className="disconnect-trigger"
+                    disabled={busy}
+                    onClick={() => {
+                      reset();
+                      askDisconnect(true);
+                    }}
+                  >
+                    Disconnect
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )
+      ) : configured ? (
         <p className="credential">
           <LockClosedIcon />
           Credential on server
         </p>
       ) : (
         <div className="preparation">
-          <strong>Connect on the server</strong>
+          <strong>Connection editing unavailable</strong>
           <p>
-            Set {prefix}_URL to the approved private address and {prefix}
-            _KEY_FILE to an owner-only credential file. Restart Lidseerr and
-            reload this page to test.
+            This preview has no private credential storage. Use the installed
+            application to connect a service.
           </p>
-          <code>
-            {prefix}_URL=https://192.168.1.10:
-            {
-              { Plex: 32400, Jellyfin: 8920, Navidrome: 4533, Lidarr: 8686 }[
-                name
-              ]
-            }
-            {'\n'}
-            {prefix}_KEY_FILE=/srv/lidseerr/private/{name.toLowerCase()}
-          </code>
-          <p>Example values only. Keep secrets out of the browser.</p>
         </div>
       )}
-      {error && <Alert>{error}</Alert>}
+      {disconnecting && (
+        <div className="connection-disconnect" aria-live="polite">
+          <h3>Disconnect {name}?</h3>
+          <p>
+            This disconnects {name} for everyone. Request history stays in
+            Lidseerr. Earlier server settings stay inactive until you reconnect.
+            Revoke the {name === 'Plex' ? 'token' : 'API key'} separately in{' '}
+            {name}.
+          </p>
+          <div className="connection-buttons">
+            <Button
+              className="request-danger"
+              disabled={busy}
+              onClick={() => void disconnect()}
+            >
+              {busy ? 'Disconnecting…' : 'Disconnect ' + name}
+            </Button>
+            <Button disabled={busy} onClick={() => askDisconnect(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {error && (
+        <Alert>
+          {error}
+          <Button disabled={busy} onClick={reload}>
+            Reload setup
+          </Button>
+        </Alert>
+      )}
       {options && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void run(true);
+            void save();
           }}
         >
           <div role="status" className="verified">
@@ -251,6 +679,7 @@ function Service({
                   type="checkbox"
                   required
                   checked={sharing}
+                  disabled={busy}
                   onChange={(e) => allow(e.target.checked)}
                 />
                 Share this music with every signed-in Lidseerr user.
@@ -270,30 +699,34 @@ function Service({
             >
               {busy ? 'Saving…' : 'Save ' + name}
             </Button>
-            <Button disabled={busy} onClick={() => setCheck(undefined)}>
+            <Button disabled={busy} onClick={() => reset()}>
               Cancel
             </Button>
           </div>
         </form>
       )}
-      {saved && (
+      {notice && (
         <p role="status" className="verified">
-          {name} settings saved.
+          {notice}
         </p>
       )}
     </article>
   );
 }
 
-export function Setup({
-  initialSource,
-  session,
-  done,
-}: {
+type SetupProps = {
   session: Session;
-  done: (invite: boolean) => void;
+  done?: (invite: boolean) => void;
   initialSource?: Source;
-}) {
+  panel?: Source;
+};
+
+export function Setup(props: SetupProps) {
+  // A check receipt belongs to one service, even when Settings switches tabs.
+  return <SetupFlow key={props.panel ?? 'wizard'} {...props} />;
+}
+
+function SetupFlow({ initialSource, session, done, panel }: SetupProps) {
   const [check, setCheck] = useState<Check>();
   const [state, set] = useState<SetupStatus>();
   const [step, go] = useState(
@@ -302,21 +735,25 @@ export function Setup({
   const [busy, working] = useState(false);
   const [error, warn] = useState('');
   const [selected, choose] = useState<Source>('Plex');
-  function load() {
+  function load(preferred = initialSource) {
     warn('');
+    setCheck(undefined);
+    set(undefined);
+    working(true);
     void request<SetupStatus>('setup', session)
       .then((result) => {
         set(result);
         choose(
-          (initialSource !== 'Lidarr' ? initialSource : undefined) ??
+          (preferred !== 'Lidarr' ? preferred : undefined) ??
             result.services.find((s) => s.name !== 'Lidarr' && s.configured)
               ?.name ??
             'Plex',
         );
       })
-      .catch(() => warn('Setup is unavailable.'));
+      .catch(() => warn('Setup is unavailable.'))
+      .finally(() => working(false));
   }
-  useEffect(load, [session, initialSource]);
+  useEffect(() => load(), [session, initialSource]);
   async function finish(invite: boolean) {
     if (!state) return;
     working(true);
@@ -326,7 +763,7 @@ export function Setup({
         await request('setup/finish', session, {
           revision: String(state.revision),
         });
-      done(invite);
+      done?.(invite);
     } catch (e) {
       warn(e instanceof Error ? e.message : 'Could not finish setup.');
     } finally {
@@ -339,8 +776,39 @@ export function Setup({
     window.scrollTo(0, 0);
   }
   const service = state?.services.find(
-    (s) => s.name === (step === 0 ? 'Lidarr' : selected),
+    (s) => s.name === (panel ?? (step === 0 ? 'Lidarr' : selected)),
   );
+  const feedback = error ? (
+    <Alert>
+      {error}{' '}
+      <Button disabled={busy} onClick={() => load(selected)}>
+        Reload setup
+      </Button>
+    </Alert>
+  ) : !state ? (
+    <LoadingSpinner label="Loading settings…" />
+  ) : null;
+  const details = state && service && (
+    <Service
+      key={service.name}
+      service={service}
+      session={session}
+      busy={busy}
+      check={check}
+      setCheck={setCheck}
+      reload={() => load(service.name)}
+      working={working}
+      revision={state.revision}
+      onSave={set}
+    />
+  );
+  if (panel)
+    return (
+      <div className="setup setup-panel">
+        {feedback}
+        {details}
+      </div>
+    );
   return (
     <div className="setup">
       <h1>Setup</h1>
@@ -361,12 +829,7 @@ export function Setup({
           </Button>
         ))}
       </div>
-      {error && (
-        <Alert>
-          {error} <Button onClick={load}>Reload setup</Button>
-        </Alert>
-      )}
-      {!state && !error && <LoadingSpinner label="Loading settings…" />}
+      {feedback}
       {state && (
         <>
           {step === 1 && (
@@ -384,19 +847,7 @@ export function Setup({
               ))}
             </div>
           )}
-          {step !== 2 && service && (
-            <Service
-              key={service.name}
-              service={service}
-              session={session}
-              busy={busy}
-              check={check}
-              setCheck={setCheck}
-              working={working}
-              revision={state.revision}
-              onSave={set}
-            />
-          )}
+          {step !== 2 && details}
           {step === 2 && (
             <article className="setup-summary">
               <h2>Review connections</h2>

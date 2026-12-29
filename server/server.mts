@@ -1,3 +1,8 @@
+import { createChannelDNS, sendChannel } from './channel-adapters.mts';
+import { registerMetadata } from './metadata.mts';
+import { registerChannels } from './channels.mts';
+import { registerPush } from './push.mts';
+import { preferences, registerPreferences } from './preferences.mts';
 import { registerProgress } from './progress.mts';
 import { registerNotifications, loadWebhook } from './notifications.mts';
 import { setupRegistry } from './setup.mts';
@@ -13,6 +18,7 @@ import { registerHealth } from './health.mts';
 import {
   runtimeIntegrations,
   type Integration,
+  type ConnectionSettings,
   type Rotations,
 } from './credentials.mts';
 import { rows } from './media.mts';
@@ -23,13 +29,18 @@ import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import { readFileSync } from 'node:fs';
-import { openDatabase } from './database.mts';
+import { openDatabase, dataDir } from './database.mts';
 import { accounts, ApiError, body } from './auth.mts';
 import { DatabaseSync } from 'node:sqlite';
 import { privateDestination, bytes } from './remote.mts';
 import { type Read } from './service.mts';
 
-export function connection(address: string, key: string, http = false): Read {
+export function connection(
+  address: string,
+  key: string,
+  http = false,
+  timeout?: () => number,
+): Read {
   const url = privateDestination(address, key, http);
   return async (route, params) => {
     const catalog = route === 'artist' && !params;
@@ -67,7 +78,11 @@ export function connection(address: string, key: string, http = false): Read {
     const response = await fetch(endpoint, {
       redirect: 'error',
       signal: AbortSignal.timeout(
-        catalog ? 90000 : albums && params?.artistId ? 60000 : 10000,
+        catalog
+          ? 90000
+          : albums && params?.artistId
+            ? 60000
+            : (timeout?.() ?? 10000),
       ),
       headers: { 'X-Api-Key': key },
     });
@@ -86,7 +101,17 @@ export function connection(address: string, key: string, http = false): Read {
         'image/jpeg'
         ? data
         : null;
-    return JSON.parse(data.toString());
+    const result = JSON.parse(data.toString());
+    // A service might reflect its own credential in a display label.
+    if (
+      ['rootfolder', 'qualityprofile', 'metadataprofile'].includes(route) &&
+      Array.isArray(result) &&
+      result.some(
+        (entry) => typeof entry?.name === 'string' && entry.name.includes(key),
+      )
+    )
+      throw Error('Invalid profile label');
+    return result;
   };
 }
 
@@ -99,6 +124,7 @@ export async function application(
   candidates: MediaCandidate[] = [],
   webhook?: string,
   rotations: Rotations = new Map(),
+  settings?: ConnectionSettings,
 ) {
   const endpoint = new URL(origin);
   if (
@@ -143,6 +169,7 @@ export async function application(
   });
   for (const [route, file, type] of [
     ['/', 'index.html', 'text/html'],
+    ['/push.js', 'push.js', 'text/javascript'],
     ['/app.js', 'app.js', 'text/javascript'],
     ['/style.css', 'style.css', 'text/css'],
     ['/style.woff2', 'style.woff2', 'font/woff2'],
@@ -157,33 +184,52 @@ export async function application(
     app.get(route, async (_, reply) => reply.type(type).send(bytes));
   }
   let lastCatalog: number | undefined;
-  const catalog = lidarr
-    ? lidarrCatalog(lidarr.read, () => {
-        lastCatalog = Date.now();
-      })
-    : undefined;
   const automatic = publicBackdrops === 'random';
-  const rotation =
-    automatic && catalog ? randomArtwork(catalog.artworkRead) : undefined;
   const sources = automatic ? [] : artworkSources(publicBackdrops);
-  // Warm the cache without blocking the login form.
-  if (rotation) void rotation.list();
-  let images: Buffer[] = [];
-  const ready =
-    lidarr && sources.length
-      ? loadArt(lidarr.read, sources).then((result) => {
-          images = result;
-        })
-      : undefined;
+  function newCatalog(client: Integration) {
+    return lidarrCatalog(client.read, () => {
+      if (client === lidarr) lastCatalog = Date.now();
+    });
+  }
+  function artwork(
+    client?: Integration,
+    catalog?: ReturnType<typeof lidarrCatalog>,
+  ) {
+    // Public artwork is opt-in for a specific operator destination. Never
+    // publish the contents of a new UI-selected host implicitly.
+    const publish = client && (!settings || settings.publish(client.base));
+    const rotation =
+      publish && automatic && catalog
+        ? randomArtwork(catalog.artworkRead)
+        : undefined;
+    if (rotation) void rotation.list();
+    const images: Buffer[] = [];
+    const ready =
+      publish && sources.length
+        ? loadArt(client.read, sources).then((result) => {
+            images.push(...result);
+          })
+        : undefined;
+    return { rotation, images, ready };
+  }
+  const catalog = lidarr ? newCatalog(lidarr) : undefined;
+  let art = artwork(lidarr, catalog);
   app.get('/api/v1/backdrops', async () => {
-    if (rotation) return { images: await rotation.list(), automatic: true };
-    await ready;
-    return images.map((_, i) => '/backdrops/' + i);
+    const current = art;
+    if (current.rotation) {
+      const images = await current.rotation.list();
+      return current === art ? { images, automatic: true } : { images: [] };
+    }
+    await current.ready;
+    return current === art
+      ? current.images.map((_, i) => '/backdrops/' + i)
+      : [];
   });
   app.get<{ Params: { index: string } }>(
     '/backdrops/:index',
     async (req, reply) => {
       const i = req.params.index;
+      const { rotation, images } = art;
       const image = rotation
         ? rotation.image(i)
         : /^[0-7]$/.test(i)
@@ -196,15 +242,32 @@ export async function application(
   app.get('/health', async () => ({ ok: !!db.prepare('SELECT 1').get() }));
   const requireUser = accounts(app, db, endpoint.protocol === 'https:');
   const jobsReady = registerJobs(app, db, (req) => requireUser(req, 'admin'));
-  const setup = setupRegistry(db, lidarr, candidates);
+  const setup = setupRegistry(db, lidarr, candidates, settings);
   const discovery = registerDiscover(
     app,
     requireUser,
     [...media, ...setup.libraries, ...(catalog ? [catalog.library] : [])],
     catalog,
     setup.metadataProfile,
+    { db, options: () => preferences(db), scope: () => setup.scope('Lidarr') },
   );
-  setup.register(app, requireUser, discovery.replaceLibrary);
+  const dns = createChannelDNS(() => preferences(db));
+  registerPreferences(
+    app,
+    db,
+    requireUser,
+    () => ({
+      ...discovery.statistics(),
+      origin,
+      version: '0.1 development',
+      schema: Number(db.prepare('PRAGMA user_version').get()?.user_version),
+      writer: !!lidarr?.write,
+    }),
+    () => {
+      discovery.clearCache();
+      dns.clear();
+    },
+  );
   registerRequests(app, db, requireUser, {
     resolve: discovery.resolveAlbum,
     config: setup.submissionConfig,
@@ -212,16 +275,17 @@ export async function application(
     verify(item) {
       return discovery.bounded(async () => {
         const config = setup.submissionConfig();
-        if (!lidarr || !config)
+        const active = lidarr;
+        if (!active || !config)
           throw new ApiError(
             409,
             'Finish Lidarr setup before requesting music.',
           );
-        const { fresh, release } = await refreshSelection(lidarr.read, item);
+        const { fresh, release } = await refreshSelection(active.read, item);
         let profile = config.metadata;
         if (!fresh.localId) {
           const artists = rows(
-            await lidarr.read('artist', { mbId: fresh.artistMbid! }),
+            await active.read('artist', { mbId: fresh.artistMbid! }),
           );
           if (
             artists.length > 1 ||
@@ -235,7 +299,7 @@ export async function application(
             );
           if (artists.length) profile = Number(artists[0].metadataProfileId);
         }
-        return albumStatus(lidarr.read, fresh, profile, release);
+        return albumStatus(active.read, fresh, profile, release);
       });
     },
   });
@@ -247,15 +311,65 @@ export async function application(
       lidarr.read,
       lidarr.write,
     );
-  registerProgress(app, db, lidarr, setup.submissionConfig, requireUser);
+  const progress = registerProgress(
+    app,
+    db,
+    lidarr,
+    setup.submissionConfig,
+    requireUser,
+  );
+  setup.register(app, requireUser, discovery.replaceLibrary, {
+    busy: progress.busy,
+    remove: discovery.removeLibrary,
+    replace(next) {
+      lidarr = next;
+      lastCatalog = undefined;
+      const fresh = next ? newCatalog(next) : undefined;
+      discovery.replaceCatalog(fresh);
+      progress.replace(next);
+      art = artwork(next, fresh);
+    },
+  });
   registerNotifications(app, db, requireUser, webhook);
+  registerMetadata(app, db, requireUser, discovery.resolveAlbum);
+  const push = registerPush(app, db, requireUser, settings?.directory, origin);
+  const channels = registerChannels(
+    app,
+    db,
+    requireUser,
+    settings?.directory,
+    push,
+    (provider, options, event) => sendChannel(provider, options, event, dns),
+  );
+  if (settings?.directory) {
+    let active: Promise<unknown> | undefined;
+    let timer: ReturnType<typeof setInterval>;
+    app.addHook('onReady', async () => {
+      timer = setInterval(() => {
+        if (!active)
+          active = channels
+            .tick()
+            .catch(() =>
+              console.error('{"event":"channel_worker_unavailable"}'),
+            )
+            .finally(() => {
+              active = undefined;
+            });
+      }, 5000);
+      timer.unref();
+    });
+    app.addHook('preClose', async () => {
+      clearInterval(timer);
+      await active;
+    });
+  }
   registerAudit(app, db, requireUser);
   registerHealth(
     app,
     db,
     requireUser,
     setup,
-    lidarr,
+    () => lidarr,
     rotations,
     jobsReady,
     (name) => (name === 'Lidarr' ? lastCatalog : discovery.lastRead.get(name)),
@@ -264,8 +378,7 @@ export async function application(
   app.post('/api/v1/connection', async (req) => {
     requireUser(req, 'admin');
     body(req);
-    if (!lidarr)
-      throw new ApiError(409, 'Configure the server URL and key file first.');
+    if (!lidarr) throw new ApiError(409, 'Connect Lidarr in Setup first.');
     const { version, folders, quality, metadata } = await inspectLidarr(
       lidarr.read,
     );
@@ -286,10 +399,11 @@ if (import.meta.main) {
   const origin = env.PUBLIC_ORIGIN ?? 'http://127.0.0.1:' + port;
   const release = acquireLock();
   const db = openDatabase();
-  const { integration, candidates, rotations } = runtimeIntegrations(
+  const { integration, candidates, rotations, settings } = runtimeIntegrations(
     db,
     env,
     connection,
+    dataDir,
   );
   const app = await application(
     db,
@@ -302,6 +416,7 @@ if (import.meta.main) {
       ? loadWebhook(env.DISCORD_WEBHOOK_FILE)
       : undefined,
     rotations,
+    settings,
   );
   app.addHook('onClose', async () => {
     db.close();

@@ -182,6 +182,46 @@ test('concurrent submissions deduplicate the release group and expose only the c
   });
 });
 
+test('new requests use the current EP and partial album preferences after verification', async (t) => {
+  const { db, services, send, one } = await fixture(t);
+  const initial = await send(1, 'status', selection);
+  assert.equal(initial.allowEP, true);
+  assert.equal(initial.allowPartial, true);
+  services.verify = async () => {
+    db.exec('UPDATE preferences SET allowEP=0');
+    return evidence();
+  };
+  await send(1, 'create', second, 409);
+  assert.equal((await send(1, 'status', selection)).allowEP, false);
+  services.verify = async () => {
+    db.exec('UPDATE preferences SET allowEP=1,allowPartial=0');
+    return { ...evidence(), state: 'partial' };
+  };
+  await send(1, 'create', create, 409);
+  assert.equal(one('SELECT count(*) AS n FROM requests').n, 0);
+  assert.equal(one('SELECT count(*) AS n FROM album_snapshots').n, 0);
+  assert.equal(one('SELECT count(*) AS n FROM jobs').n, 0);
+  services.verify = async () => evidence();
+  const saved = await send(1, 'create', create);
+  assert.equal(saved.active.relation, 'owner');
+  assert.equal(saved.allowPartial, false);
+});
+
+test('disabling new partial and EP requests still allows free follows', async (t) => {
+  const { db, services, send } = await fixture(t);
+  await send(4, 'quota', { limit: '1' });
+  services.verify = async () => ({ ...evidence(), state: 'partial' });
+  await send(1, 'create', second);
+  db.exec('UPDATE preferences SET allowEP=0,allowPartial=0');
+  services.verify = async () =>
+    assert.fail('Follows must not trigger verification.');
+  const follow = await send(2, 'create', { ...second, follow: '1' });
+  assert.equal(follow.active.relation, 'following');
+  assert.equal(follow.quota.remaining, 1);
+  assert.equal(follow.allowEP, false);
+  assert.equal(follow.allowPartial, false);
+});
+
 test('follow, unfollow and withdrawal respect ownership, stale follow targets and the rolling seven-day limit', async (t) => {
   const { db, send, list, services } = await fixture(t);
   await send(4, 'quota', { limit: '1' });

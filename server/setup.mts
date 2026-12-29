@@ -5,7 +5,11 @@ import { digest, token, transaction } from './database.mts';
 import type { Library, MediaCandidate } from './media.mts';
 import { recordHealth } from './health.mts';
 import { inspectLidarr } from './lidarr-setup.mts';
-import type { Read } from './service.mts';
+import type {
+  ConnectionSettings,
+  Integration as Lidarr,
+  StagedConnection,
+} from './credentials.mts';
 import type {
   Source,
   SetupStatus,
@@ -14,7 +18,6 @@ import type {
   Selection,
 } from '../shared/contracts.mts';
 
-type Lidarr = { base: string; read: Read };
 type Saved = {
   scope: string;
   library: string;
@@ -34,6 +37,7 @@ export function setupRegistry(
   db: DatabaseSync,
   lidarr: Lidarr | undefined,
   candidates: MediaCandidate[],
+  connections?: ConnectionSettings,
 ) {
   const saved = (name: Source) =>
     db.prepare('SELECT * FROM connections WHERE source=?').get(name) as
@@ -77,6 +81,7 @@ export function setupRegistry(
         }
         return {
           name,
+          connection: connections?.describe(name),
           configured: !!scope(name),
           active:
             name === 'Lidarr'
@@ -95,11 +100,15 @@ export function setupRegistry(
     };
   }
 
-  async function inspect(source: Source): Promise<Inspection> {
-    if (lidarr && source === 'Lidarr') return inspectLidarr(lidarr.read);
-    const service = candidate(source);
+  async function inspect(
+    source: Source,
+    staged?: StagedConnection,
+  ): Promise<Inspection> {
+    const service =
+      staged?.client ?? (source === 'Lidarr' ? lidarr : candidate(source));
     if (!service)
       throw new ApiError(409, 'Configure the service on the server first.');
+    if ('read' in service) return inspectLidarr(service.read);
     try {
       const result = await service.inspect();
       if (!result.libraries.length) throw Error();
@@ -119,6 +128,11 @@ export function setupRegistry(
       level: 'admin' | 'recent',
     ) => { id: number; username: string },
     replaceLibrary: (library: Library) => void,
+    runtime: {
+      busy: () => boolean;
+      replace: (client?: Lidarr) => void;
+      remove: (name: Source) => void;
+    },
   ) {
     const tests = new Map<
       string,
@@ -128,8 +142,26 @@ export function setupRegistry(
         revision: number;
         at: number;
         options: Inspection;
+        session: string;
+        staged?: StagedConnection;
       }
     >();
+    const binding = (req: FastifyRequest) =>
+      digest(
+        req.cookies['__Host-lidseerr'] ?? req.cookies['lidseerr-dev'] ?? '',
+      );
+    const lifetime = 300000;
+    // A staged client may hold a replacement secret until save. Bound
+    // retention even if the administrator closes the browser.
+    const cleanup = setInterval(() => {
+      for (const [id, test] of tests)
+        if (Date.now() - test.at >= lifetime) tests.delete(id);
+    }, 10000);
+    cleanup.unref();
+    app.addHook('onClose', async () => {
+      clearInterval(cleanup);
+      tests.clear();
+    });
     function nameOf(value: string) {
       const name = names.find((n) => n === value);
       if (!name) throw new ApiError(400, 'Unknown service.');
@@ -170,24 +202,98 @@ export function setupRegistry(
       authorize(req, 'admin');
       return status();
     });
-    app.post('/api/v1/setup/check', limits, async (req) => {
-      authorize(req, 'admin');
-      const source = nameOf(body(req, 'source').source);
+    async function checkService(
+      req: FastifyRequest,
+      source: Source,
+      staged?: StagedConnection,
+    ) {
       const revision = status().revision;
-      const options = await run(source, () => inspect(source));
-      const user = authorize(req, 'admin');
+      const level = staged ? 'recent' : 'admin';
+      const options = await run(source, () => inspect(source, staged));
+      const user = authorize(req, level);
       if (status().revision !== revision) throw stale();
       const check = token();
+      const session = binding(req);
+      if (staged) {
+        for (const [id, previous] of tests)
+          if (
+            previous.staged &&
+            previous.source === source &&
+            previous.session === session
+          )
+            tests.delete(id);
+      }
       tests.set(check, {
         account: user.id,
         source,
         revision,
         at: Date.now(),
         options,
+        session,
+        staged,
       });
       if (tests.size > 32) tests.delete(tests.keys().next().value!);
       return { check, revision, options };
+    }
+    app.post('/api/v1/setup/check', limits, async (req) => {
+      authorize(req, 'admin');
+      return checkService(req, nameOf(body(req, 'source').source));
     });
+    app.post(
+      '/api/v1/setup/connection',
+      {
+        bodyLimit: 12288,
+        config: { rateLimit: { max: 10, timeWindow: 60000 } },
+      },
+      async (req) => {
+        const user = authorize(req, 'recent');
+        const input = body(
+          req,
+          'source',
+          'url',
+          'key',
+          'allowHttp',
+          'revision',
+        );
+        const name = nameOf(input.source);
+        if (!connections)
+          throw new ApiError(409, 'Connection editing is unavailable.');
+        if (input.revision !== String(status().revision)) throw stale();
+        if (!['0', '1'].includes(input.allowHttp))
+          throw new ApiError(400, 'Choose a valid transport.');
+        const staged = connections.stage(
+          name,
+          input.url,
+          input.key,
+          input.allowHttp === '1',
+        );
+        function audit(outcome: string) {
+          db.prepare('INSERT INTO events VALUES(?,?,?,?,?)').run(
+            'setup',
+            Date.now(),
+            user.username,
+            'test-' + name,
+            outcome,
+          );
+        }
+        try {
+          const checked = await checkService(req, name, staged);
+          audit('success');
+          return checked;
+        } catch (error) {
+          audit('failed');
+          if (
+            error instanceof ApiError &&
+            [401, 403, 409].includes(error.statusCode)
+          )
+            throw error;
+          throw new ApiError(
+            502,
+            'Connection test failed. Check the address, permissions and key. The current connection is unchanged.',
+          );
+        }
+      },
+    );
     app.post('/api/v1/setup/save', limits, async (req) => {
       const user = authorize(req, 'recent');
       const data = body(
@@ -206,14 +312,16 @@ export function setupRegistry(
       if (
         !test ||
         test.account !== user.id ||
+        test.session !== binding(req) ||
         test.source !== name ||
         test.revision !== status().revision ||
         String(test.revision) !== revision ||
-        Date.now() - test.at > 300000
+        Date.now() - test.at >= lifetime
       )
         throw stale();
       return run(name, async () => {
-        const options = await inspect(name);
+        const staged = test.staged;
+        const options = await inspect(name, staged);
         if (JSON.stringify(options) !== JSON.stringify(test.options))
           throw stale();
         const invalid = () =>
@@ -235,7 +343,9 @@ export function setupRegistry(
           if (root || quality || metadata) throw invalid();
           summary = label(options.libraries, library);
           try {
-            active = candidate(name)!.connect(library);
+            const target = staged?.client ?? candidate(name);
+            if (!target || !('connect' in target)) throw invalid();
+            active = target.connect(library);
             await active.browse('', '');
           } catch {
             throw new ApiError(
@@ -244,46 +354,142 @@ export function setupRegistry(
             );
           }
         }
-        const state = commit(req, revision, 'configure-' + name, () => {
-          // Existing requests are bound to this revision. Record a fresh
-          // health check separately when re-saving the same target.
-          const previous = saved(name);
-          let checked = Math.max(Date.now(), (previous?.checked ?? 0) + 1);
-          if (name === 'Lidarr') {
-            const old = submissionConfig();
+        const destination = staged?.scope ?? scope(name);
+        if (!destination) throw stale();
+        let files: ReturnType<StagedConnection['persist']> | undefined;
+        try {
+          commit(req, revision, 'configure-' + name, () => {
             if (
-              old &&
-              old.root === Number(root) &&
-              old.quality === Number(quality) &&
-              old.metadata === Number(metadata) &&
-              previous?.version === options.version
+              tests.get(data.check) !== test ||
+              Date.now() - test.at >= lifetime
             )
-              checked = old.revision;
-            else if (
-              previous &&
-              db
-                .prepare(
-                  `SELECT 1 FROM requests WHERE decision='pending' OR processing='queued' UNION ALL SELECT 1 FROM jobs WHERE kind='submit' AND state IN ('queued','leased') LIMIT 1`,
-                )
-                .get()
-            )
-              throw new ApiError(
-                409,
-                'Resolve pending requests and queued submissions before changing Lidarr profiles.',
-              );
+              throw stale();
+            // Existing requests are bound to this revision. Record a fresh
+            // health check separately when re-saving the same target.
+            const previous = saved(name);
+            let checked = Math.max(Date.now(), (previous?.checked ?? 0) + 1);
+            if (name === 'Lidarr') {
+              if (staged && runtime.busy())
+                throw new ApiError(
+                  409,
+                  'An import check is running. Try again shortly.',
+                );
+              if (
+                staged &&
+                previous &&
+                previous.scope !== destination &&
+                db
+                  .prepare(
+                    "SELECT 1 FROM requests WHERE decision='approved' AND processing<>'finished' LIMIT 1",
+                  )
+                  .get()
+              )
+                throw new ApiError(
+                  409,
+                  'Finish active imports before switching Lidarr servers.',
+                );
+              const old = submissionConfig();
+              if (
+                old &&
+                old.scope === destination &&
+                old.root === Number(root) &&
+                old.quality === Number(quality) &&
+                old.metadata === Number(metadata) &&
+                previous?.version === options.version
+              )
+                checked = old.revision;
+              else if (
+                previous &&
+                db
+                  .prepare(
+                    `SELECT 1 FROM requests WHERE decision='pending' OR processing='queued' UNION ALL SELECT 1 FROM jobs WHERE kind='submit' AND state IN ('queued','leased') LIMIT 1`,
+                  )
+                  .get()
+              )
+                throw new ApiError(
+                  409,
+                  'Resolve pending requests and queued submissions before changing Lidarr profiles.',
+                );
+              db.prepare(
+                'UPDATE settings SET rootFolderId=?,qualityProfileId=?,metadataProfileId=? WHERE id=1',
+              ).run(Number(root), Number(quality), Number(metadata));
+            }
+            if (staged) files = staged.persist();
+            recordHealth(
+              db,
+              name,
+              destination,
+              options.version,
+              staged ? 'A' : undefined,
+            );
             db.prepare(
-              'UPDATE settings SET rootFolderId=?,qualityProfileId=?,metadataProfileId=? WHERE id=1',
-            ).run(Number(root), Number(quality), Number(metadata));
-          }
-          recordHealth(db, name, scope(name)!, options.version);
-          db.prepare(
-            'INSERT OR REPLACE INTO connections(source,scope,version,library,summary,checked) VALUES(?,?,?,?,?,?)',
-          ).run(name, scope(name)!, options.version, library, summary, checked);
-        });
-        tests.delete(data.check);
+              'INSERT OR REPLACE INTO connections(source,scope,version,library,summary,checked) VALUES(?,?,?,?,?,?)',
+            ).run(
+              name,
+              destination,
+              options.version,
+              library,
+              summary,
+              checked,
+            );
+          });
+        } catch (error) {
+          files?.rollback();
+          throw error;
+        }
+        // No asynchronous work between committing a verified selection and
+        // swapping the client. Previous requests keep their original scope.
+        tests.clear();
+        staged?.activate();
+        if (staged && 'read' in staged.client) {
+          lidarr = staged.client;
+          runtime.replace(lidarr);
+        }
         if (active) replaceLibrary(active);
-        return state;
+        files?.committed();
+        return status();
       });
+    });
+    app.post('/api/v1/setup/disconnect', limits, async (req) => {
+      authorize(req, 'recent');
+      const { source, revision } = body(req, 'source', 'revision');
+      const name = nameOf(source);
+      if (!connections || pending.has(name))
+        throw new ApiError(409, 'The connection is unavailable or busy.');
+      let apply: () => void;
+      commit(req, revision, 'disconnect-' + name, () => {
+        if (name === 'Lidarr') {
+          if (
+            runtime.busy() ||
+            db
+              .prepare(
+                `SELECT 1 FROM requests WHERE decision='pending' OR (decision='approved' AND processing<>'finished')
+            UNION ALL SELECT 1 FROM jobs WHERE kind='submit' AND state IN ('queued','leased') LIMIT 1`,
+              )
+              .get()
+          )
+            throw new ApiError(
+              409,
+              'Finish active requests and import checks before disconnecting Lidarr.',
+            );
+          db.exec(
+            'UPDATE settings SET rootFolderId=NULL,qualityProfileId=NULL,metadataProfileId=NULL WHERE id=1',
+          );
+        }
+        apply = connections.disconnect(name);
+        db.prepare(
+          "UPDATE preferences SET defaultSource='',revision=revision+1 WHERE defaultSource=?",
+        ).run(name);
+        db.prepare('DELETE FROM connections WHERE source=?').run(name);
+        db.prepare('DELETE FROM service_health WHERE source=?').run(name);
+      });
+      tests.clear();
+      apply!();
+      if (name === 'Lidarr') {
+        lidarr = undefined;
+        runtime.replace();
+      } else runtime.remove(name);
+      return status();
     });
     app.post('/api/v1/setup/finish', limits, async (req) => {
       authorize(req, 'recent');

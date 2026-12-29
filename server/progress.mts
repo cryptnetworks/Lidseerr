@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type {
   AlbumStatus,
+  Preferences,
   Progress,
   RequestItem,
   User,
@@ -12,10 +13,15 @@ import { ApiError, body } from './auth.mts';
 import { digest, transaction } from './database.mts';
 import { fields, rows } from './media.mts';
 import { notifyProgress } from './notifications.mts';
+import { preferences } from './preferences.mts';
 import { assistance, type Read, type Hold, type Queue } from './service.mts';
 
-const activeInterval = 60_000;
-const libraryInterval = 6 * 3600_000;
+function interval(schedule: Preferences, finished: boolean) {
+  return finished
+    ? schedule.libraryHours * 3600_000
+    : schedule.pollMinutes * 60_000;
+}
+
 type Processing = RequestItem['processing'];
 type Snapshot = {
   id: number;
@@ -72,6 +78,7 @@ export function progressFor(
   db: DatabaseSync,
   id: number,
   processing: Processing,
+  schedule = preferences(db),
 ): Progress {
   const p = previous(db, id);
   const finished = processing === 'finished';
@@ -87,8 +94,7 @@ export function progressFor(
     !!p &&
     (!!p.failed ||
       !p.checked ||
-      Date.now() - p.checked >
-        2 * (finished ? libraryInterval : activeInterval));
+      Date.now() - p.checked > 2 * interval(schedule, finished));
   const library = p?.library ?? 'unknown';
   let message = messages[state];
   if (state !== 'hold') {
@@ -321,7 +327,7 @@ function record(
     item.id,
     now,
     result && !result.incomplete ? now : (p?.checked ?? null),
-    now + (finished ? libraryInterval : activeInterval),
+    now + interval(preferences(db), finished),
     Number(!result || !!result.incomplete),
     state,
     status?.state ?? p?.library ?? 'unknown',
@@ -488,7 +494,7 @@ export function registerProgress(
   config: Config,
   authorize: Authorize,
 ) {
-  const monitor = progressMonitor(db, lidarr, config);
+  let monitor = progressMonitor(db, lidarr, config);
   let working: Promise<unknown> | undefined;
   let timer: ReturnType<typeof setInterval>;
   app.addHook('onReady', async () => {
@@ -562,9 +568,10 @@ export function registerProgress(
     async (req) => {
       const user = authorize(req, 'admin');
       body(req);
-      if (!lidarr) throw new ApiError(409, 'Lidarr is not configured.');
+      const active = lidarr;
+      if (!active) throw new ApiError(409, 'Lidarr is not configured.');
       return exclusive(async () => {
-        const service = assistance(db, lidarr.read, lidarr.base, user.username);
+        const service = assistance(db, active.read, active.base, user.username);
         const key = req.params.action;
         let errors = 0;
         if (key === 'scan') {
@@ -601,4 +608,11 @@ export function registerProgress(
       });
     },
   );
+  return {
+    busy: () => !!working,
+    replace(next?: Integration) {
+      lidarr = next;
+      monitor = progressMonitor(db, next, config);
+    },
+  };
 }

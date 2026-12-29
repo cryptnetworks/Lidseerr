@@ -243,6 +243,45 @@ function TrackList({ tracks }: Pick<AlbumStatus, 'tracks'>) {
   );
 }
 
+// A delayed or unavailable public lookup must never gate Lidarr's import
+// check, change the selected edition or affect whether a request is possible.
+function Supplement({ item, session }: { item: Music; session: Session }) {
+  type Details = { artist?: string; album?: string };
+  const [info, set] = useState<Details>();
+  useEffect(() => {
+    let active = true;
+    void request<Details>('metadata/album', session, {
+      source: 'Lidarr',
+      id: item.id,
+      group: item.mbid ?? '',
+      artist: item.artistMbid ?? '',
+    })
+      .then((value) => {
+        if (active) set(value);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [item.id, item.mbid, item.artistMbid, session]);
+  if (!info?.artist && !info?.album) return null;
+  return (
+    <div className="release-info">
+      <h3>MusicBrainz</h3>
+      {info.album && (
+        <p>
+          <b>Release group</b> · {info.album}
+        </p>
+      )}
+      {info.artist && (
+        <p>
+          <b>Artist</b> · {info.artist}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Evidence({ item, session }: { item: Music; session: Session }) {
   const [status, setStatus] = useState<AlbumStatus>();
   const [lastChecked, setLastChecked] = useState<Date>();
@@ -413,6 +452,9 @@ function Album({
               Listed in {source}. Lidarr import status is unverified.
             </p>
           )}
+          {source === 'Lidarr' && (item.mbid || item.artistMbid) && (
+            <Supplement session={session} item={item} />
+          )}
           {identifiers(item)}
         </div>
       </div>
@@ -448,7 +490,7 @@ function Results({
       if (!current) return;
       onSources(list);
       const feed = await request<Discovery>('discover', session, {
-        source: source ?? list[0] ?? '',
+        source: source && list.includes(source) ? source : (list[0] ?? ''),
         query: artist ? '' : term,
         artist: artist?.id ?? '',
       });

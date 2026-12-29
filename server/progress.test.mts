@@ -147,6 +147,30 @@ test('downloads, transient processing and empty results are distinct; manual imp
   ).run(group);
 });
 
+test('polling and stale status use separate import and finished library intervals', async (t) => {
+  const { db, state, monitor, one, progress } = fixture(t);
+  const delay = () =>
+    one('SELECT due-attempted AS delay FROM request_progress').delay;
+  const staleAfter = (age: number) => {
+    db.prepare('UPDATE request_progress SET checked=?').run(Date.now() - age);
+    return progress().stale;
+  };
+  db.exec('UPDATE preferences SET pollMinutes=5,libraryHours=2');
+  state.queue = [];
+  await monitor.poll();
+  assert.equal(progress().state, 'waiting');
+  assert.equal(delay(), 5 * 60_000);
+  assert.equal(staleAfter(9 * 60_000), false);
+  assert.equal(staleAfter(11 * 60_000), true);
+  state.coverage = 6;
+  db.exec('UPDATE request_progress SET due=0');
+  await monitor.poll();
+  assert.equal(progress().state, 'finished');
+  assert.equal(delay(), 2 * 3600_000);
+  assert.equal(staleAfter(3 * 3600_000), false);
+  assert.equal(staleAfter(5 * 3600_000), true);
+});
+
 test('confirmed hold pins target and download, cancels queued acquisition, resists stale inputs and only recovers against exact complete files', async (t) => {
   const { state, monitor, one, progress, cards, db, read, config } = fixture(t);
   db.exec("UPDATE requests SET processing='queued'");

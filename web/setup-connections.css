@@ -1,0 +1,160 @@
+.setup.setup-panel {
+  padding: 0;
+  margin: 0;
+  max-width: 100%;
+}
+.setup-panel .service-config {
+  margin-top: 0;
+}
+.setup .setup-connection {
+  padding-top: 18px;
+  gap: 20px;
+}
+.connection-fields {
+  display: grid;
+  gap: 15px 20px;
+  grid-template-columns: minmax(162px, 0.5fr) minmax(0, 1fr);
+}
+.connection-fields > label:not(.connection-http) {
+  padding-top: 10px;
+  color: #e5e7eb;
+}
+.connection-fields input:not([type='checkbox']) {
+  margin: 0;
+  background: #374151;
+  border-color: #64748b;
+  min-height: 42px;
+}
+.connection-fields input:not([type='checkbox']):focus {
+  border-color: #a5b4fc;
+}
+.connection-fields p.hint {
+  margin-top: 5px;
+}
+.connection-host {
+  display: flex;
+}
+.connection-host span {
+  display: grid;
+  align-items: center;
+  padding: 0 12px;
+  border: 1px solid #64748b;
+  border-right: none;
+  border-radius: 6px 0 0 6px;
+  background: #11182799;
+  color: var(--dim);
+  font-size: 14px;
+}
+.connection-host input {
+  border-radius: 0 6px 6px 0;
+}
+.connection-fields .connection-port {
+  max-width: 140px;
+}
+.connection-fields > .confirm-sharing {
+  min-height: 40px;
+}
+.connection-fields .confirm-sharing .hint {
+  color: var(--dim);
+}
+.setup .connection-http {
+  grid-column: 2;
+  padding: 12px 14px;
+  color: #fde68a;
+  background: #78350f42;
+  border: 1px solid #b45309;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.connection-http span span {
+  display: block;
+  color: #fef3c7;
+  font-weight: 400;
+  font-size: 13px;
+}
+.connection-actions,
+.connection-buttons,
+.connection-saved {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.connection-actions {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.connection-actions .hint {
+  max-width: 380px;
+  flex: 1 1 230px;
+}
+.connection-saved {
+  margin-top: 16px;
+  font-size: 14px;
+}
+.connection-saved > svg {
+  color: var(--accent);
+}
+.connection-saved > div:not(.connection-buttons) {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.connection-saved .disconnect-trigger {
+  color: #fecdd3;
+  border-color: #9f1239;
+  background: #88133744;
+}
+.connection-saved .disconnect-trigger:hover {
+  background: #9f1239;
+}
+.connection-disconnect {
+  margin-top: 16px;
+  border-radius: 8px;
+  padding: 16px;
+  background: #88133733;
+  border: 1px solid #9f1239;
+  font-size: 14px;
+}
+.connection-disconnect h3 {
+  margin: 0 0 6px;
+}
+.connection-disconnect .connection-buttons {
+  margin-top: 14px;
+}
+.connection-saved p span,
+.connection-saved .connection-warning {
+  color: #fde68a;
+}
+.setup .setup-connection .notice {
+  margin: 0;
+}
+.setup .setup-connection button:disabled:not([aria-busy]) {
+  cursor: not-allowed;
+}
+@media (max-width: 650px) {
+  .connection-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .connection-fields > label:first-child {
+    padding-top: 0;
+  }
+  .setup .connection-http {
+    grid-column: 1;
+  }
+  .connection-actions .hint {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .connection-actions button,
+  .connection-buttons button {
+    min-height: 44px;
+    flex: 1 0 auto;
+  }
+  .connection-saved > div:not(.connection-buttons) {
+    flex-basis: calc(100% - 32px);
+  }
+  .connection-buttons {
+    width: 100%;
+  }
+}

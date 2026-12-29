@@ -130,6 +130,20 @@ export function AlbumAction({
     status.profile === 'allowed' &&
     (status.state === 'partial' || status.state === 'missing');
   if (!active && configured && !eligible) return null;
+  if (!active && eligible) {
+    const hint =
+      data.allowEP === false && item.type?.toLowerCase() === 'ep'
+        ? 'EP requests are turned off for this library.'
+        : data.allowPartial === false && status.state === 'partial'
+          ? 'Requests for partially imported albums are turned off. Ask staff to check the missing tracks.'
+          : undefined;
+    if (hint)
+      return (
+        <div className="album-action" role="status">
+          {hint}
+        </div>
+      );
+  }
   const action = follow
     ? 'Follow progress'
     : status.state === 'partial'
@@ -612,6 +626,7 @@ function RequestList({
     </>
   );
 }
+export { Policy as RequestPolicyPanel };
 function Policy({ session, accountsChanged }: PolicyProps) {
   const { data, busy, feedback, change, error } = usePanel<RequestPolicy>(
     session,
