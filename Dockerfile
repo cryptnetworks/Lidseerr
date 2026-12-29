@@ -27,8 +27,26 @@ RUN --network=none rm -f server/*.test.mts \
  && pnpm build \
  && install -d -m 0700 /volume/data
 
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe
-ENV PATH=/nodejs/bin:$PATH NODE_ENV=production LIDSEERR_DATA=/data
+# Use the official musl build of Node. Install its runtime libraries into an
+# empty root using Alpine's signing keys. Preserve the complete apk database.
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runtime
+RUN mkdir -p /runtime/etc/apk /runtime/usr/local/bin \
+ && cp -R /etc/apk/keys /runtime/etc/apk/ \
+ && echo 'https://dl-cdn.alpinelinux.org/alpine/v3.25/main' > /runtime/etc/apk/repositories \
+ && apk --root /runtime --no-cache add --initdb --no-scripts \
+      musl=1.2.6-r7 libstdc++=15.2.0-r9 libgcc=15.2.0-r9 libatomic=15.2.0-r9 \
+      ca-certificates-bundle=20261020-r0 \
+ && cp -L /etc/alpine-release /etc/os-release /runtime/etc/ \
+ && cp /usr/local/bin/node /runtime/usr/local/bin/ \
+ && echo 'lidseerr:x:65532:65532:Lidseerr:/data:/sbin/nologin' > /runtime/etc/passwd \
+ && echo 'lidseerr:x:65532:' > /runtime/etc/group \
+ && test -s /runtime/lib/apk/db/installed \
+ && test -s /runtime/etc/ssl/certs/ca-certificates.crt
+
+FROM scratch
+COPY --from=runtime /runtime/ /
+ENV PATH=/usr/local/bin NODE_VERSION=24.24.0 NODE_ENV=production LIDSEERR_DATA=/data \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 WORKDIR /app
 COPY --from=production /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
@@ -38,7 +56,7 @@ COPY --from=build /app/probes/lidarr/match.mts ./probes/lidarr/
 COPY LICENSE package.json ./
 COPY --from=build --chown=65532:65532 /volume/ /
 USER 65532:65532
-ENTRYPOINT []
+RUN --network=none ["/usr/local/bin/node", "-e", "require('node:assert/strict').equal(process.versions.node,process.env.NODE_VERSION);require('node:sqlite')"]
 CMD ["node", "server/server.mts"]
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||5056)+'/ready',{redirect:'error',signal:AbortSignal.timeout(3000)}).then(async r=>{if(!r.ok||!(await r.json()).ready)process.exit(1)}).catch(()=>process.exit(1))"]

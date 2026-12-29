@@ -50,6 +50,7 @@ export function assistance(
   read: Read,
   base: string,
   actor: string,
+  authorize?: () => void,
 ) {
   const scope = hash(base);
   function list(): Card[] {
@@ -87,6 +88,7 @@ export function assistance(
       });
   }
   function event(key: string, action: string, status: string) {
+    authorize?.();
     db.prepare('INSERT INTO events VALUES (?,?,?,?,?)').run(
       key,
       Date.now(),
@@ -96,6 +98,8 @@ export function assistance(
     );
   }
   function save(fingerprint: string, h: Hold, action: string) {
+    // An administrator may have signed out or lost access during a queue read.
+    authorize?.();
     const outer = db.isTransaction;
     const changed =
       actor !== '@worker' || stored(fingerprint)?.finding !== h.finding;
@@ -276,6 +280,7 @@ export function assistance(
   }
   async function scan() {
     const q = await queue();
+    authorize?.();
     let errors = 0;
     for (const r of q.records) {
       if (
@@ -325,6 +330,7 @@ export function assistance(
     }
     try {
       const q = await queue();
+      authorize?.();
       const item = q.records.find((x) => fingerprint(x) === stored.fingerprint);
       save(String(stored.fingerprint), await inspect(hold, q, item), 'recheck');
       return true;

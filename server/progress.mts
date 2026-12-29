@@ -571,7 +571,15 @@ export function registerProgress(
       const active = lidarr;
       if (!active) throw new ApiError(409, 'Lidarr is not configured.');
       return exclusive(async () => {
-        const service = assistance(db, active.read, active.base, user.username);
+        const service = assistance(
+          db,
+          active.read,
+          active.base,
+          user.username,
+          () => {
+            authorize(req, 'admin');
+          },
+        );
         const key = req.params.action;
         let errors = 0;
         if (key === 'scan') {

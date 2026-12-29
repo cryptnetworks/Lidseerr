@@ -315,3 +315,20 @@ test(
     );
   },
 );
+
+test('idle and absolute session limits are independent around the 30-minute and seven-day cutoffs', async (t) => {
+  const { call, db } = await fixture(t);
+  await call(owner, 'requests');
+  const minute = 60_000,
+    week = 7 * 24 * 60 * minute;
+  const age = db.prepare(
+    'UPDATE sessions SET created=?,active=? WHERE userId=?',
+  );
+  const now = Date.now();
+  age.run(now - week + minute, now - 29 * minute, owner);
+  await call(owner, 'requests');
+  age.run(now - week, now, owner);
+  await call(owner, 'requests', undefined, 401);
+  age.run(now - 60 * minute, now - 30 * minute, follower);
+  await call(follower, 'requests', undefined, 401);
+});
