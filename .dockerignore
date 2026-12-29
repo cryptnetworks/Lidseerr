@@ -1,0 +1,19 @@
+# Only the build inputs belong in the build context.
+**
+!LICENSE
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!vite.config.mts
+!index.html
+!public/THIRD_PARTY_NOTICES.md
+!public/concert.webp
+!public/push.js
+!web/**/*.tsx
+!web/**/*.mts
+!web/**/*.css
+!server/*.mts
+!shared/*.mts
+!probes/lidarr/match.mts
+**/*.test.mts

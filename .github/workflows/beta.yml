@@ -1,0 +1,100 @@
+name: Lidarr beta
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lidarr-beta-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+jobs:
+  candidate:
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+      - id: build
+        name: Build and validate native OCI image, provenance and SPDX
+        run: bash tools/candidate/build.sh
+      - name: Confirm image startup, persistence, notices and isolated restore
+        run: node tools/image-smoke.mts lidseerr:smoke "linux/$ARCH" | tee "$RUNNER_TEMP/candidate/smoke.txt"
+        shell: bash
+      - name: Rehearse failed migration and previous-image rollback
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          previous=$(mktemp -d)
+          git archive 528d3ad895993cc92f13b408a86bab9a4c4edd47 | tar -x -C "$previous"
+          docker buildx build --platform "linux/$ARCH" --load --tag lidseerr:prior -f "$PWD/Dockerfile" "$previous"
+          node tools/rollback-drill.mts lidseerr:prior lidseerr:smoke "linux/$ARCH" | tee "$RUNNER_TEMP/candidate/rollback.txt"
+      - name: Check a genuine incomplete and recovered deluxe import offline
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash tools/candidate/lab.sh
+      - name: Scan every package and reject high or critical findings
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash tools/candidate/scan.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: candidate-${{ env.REVISION }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 1
+  attest:
+    # Only attest successful internal candidates. No checkout, repository token,
+    # package write permission, registry login or execution of candidate code.
+    needs: candidate
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: candidate-${{ env.REVISION }}-${{ matrix.arch }}
+          path: candidate
+      - name: Sign the OCI manifest and attested index by digest and verify identity
+        shell: bash
+        run: |
+          curl --proto '=https' -fsSL --retry 3 https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64 -o cosign
+          echo "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe  cosign" | sha256sum -c -
+          chmod +x cosign
+          test "sha256:$(sha256sum candidate/manifest.json | cut -d' ' -f1)" = "$(cat candidate/digest.txt)"
+          mkdir signatures
+          for target in manifest index; do
+            ./cosign sign-blob --yes --bundle "signatures/$target.sigstore.json" "candidate/$target.json"
+            ./cosign verify-blob --bundle "signatures/$target.sigstore.json" \
+              --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "candidate/$target.json"
+          done
+          cp candidate/digest.txt signatures/
+          echo "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" > signatures/identity.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signatures-${{ env.REVISION }}-${{ matrix.arch }}
+          path: signatures
+          if-no-files-found: error
+          retention-days: 14
