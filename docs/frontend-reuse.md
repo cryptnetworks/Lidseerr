@@ -1,6 +1,6 @@
 # Selective Seerr frontend reuse
 
-**Accepted direction.** Adapt presentation components and familiar navigation while keeping Lidseerr's API, security policy and music workflows independent. Track the first ports in [#39](https://github.com/cryptnetworks/Lidseerr/issues/39). No Seerr code or assets have been imported in this proposal.
+**Accepted direction.** Adapt presentation components and familiar navigation while keeping Lidseerr's API, security policy and music workflows independent. Track the first ports in [#39](https://github.com/cryptnetworks/Lidseerr/issues/39).
 
 ## Source and scope
 
@@ -26,3 +26,7 @@ Use React, Vite and Tailwind with Headless UI and Heroicons where a port needs t
 ## Port inventory and distribution
 
 With the first copied component, create a repository inventory with local path, upstream permalink at a full commit, modifications, dependencies, license and tests. Preserve the complete [upstream MIT notice](https://github.com/seerr-team/seerr/blob/v3.5.2/LICENSE), including the original copyright, in THIRD_PARTY_NOTICES.md alongside Lidseerr's own license. Ship applicable notices with the image and distributed client and verify both in release checks. Check icons, fonts and dependencies separately. Review upstream changes manually against the inventory before updating ports.
+
+### First presentation adaptations
+
+`web/app.tsx` and `web/style.css` adapt [Login](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275/src/components/Login), [ImageFader](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275/src/components/Common/ImageFader) and [Layout including Sidebar and SearchInput](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275/src/components/Layout). React and plain CSS implement the layout with local Inter and Heroicons. Lidseerr supplies its own logo, concert scene, local account forms, page search and role-aware navigation. [Distributed notices](../public/THIRD_PARTY_NOTICES.md) include the Seerr MIT license. Run the production build and server tests for public artwork and account boundaries. Check sign-in, the account menu and Import Assistance at desktop and phone widths.

@@ -1,6 +1,13 @@
 import { createRoot } from 'react-dom/client';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  MusicalNoteIcon,
+  EyeIcon,
+  EyeSlashIcon,
+  ArrowRightEndOnRectangleIcon,
+  MagnifyingGlassIcon,
+  EllipsisHorizontalIcon,
+  Bars3BottomLeftIcon,
   ArrowPathIcon,
   ArrowTopRightOnSquareIcon,
   UsersIcon,
@@ -18,8 +25,84 @@ import './style.css';
 function Brand() {
   return (
     <div className="brand">
-      <i />
-      <strong>Lidseerr</strong>
+      <i aria-hidden="true">
+        <MusicalNoteIcon />
+      </i>
+      <strong>lidseerr</strong>
+    </div>
+  );
+}
+
+// Adapted from Seerr's ImageFader. Never request third-party images from the browser.
+function Backdrops() {
+  const [images, setImages] = useState<string[]>([]);
+  const [active, select] = useState(0);
+  useEffect(() => {
+    void request<string[]>('backdrops')
+      .then(setImages)
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (
+      images.length < 2 ||
+      matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      return;
+    const timer = setInterval(
+      () => select((i) => (i + 1) % images.length),
+      6000,
+    );
+    return () => clearInterval(timer);
+  }, [images]);
+  return (
+    <div className="backdrops" aria-hidden="true">
+      {images.map((src, i) => (
+        <img
+          key={src}
+          src={src}
+          alt=""
+          className={i === active ? 'shown' : ''}
+          onError={(e) => (e.currentTarget.hidden = true)}
+        />
+      ))}
+    </div>
+  );
+}
+function Secret({
+  label,
+  name,
+  joining,
+}: {
+  label: string;
+  name: string;
+  joining: boolean;
+}) {
+  const [visible, toggle] = useState(false);
+  return (
+    <div className="secret">
+      <input
+        type={visible ? 'text' : 'password'}
+        aria-label={label}
+        name={name}
+        placeholder={label}
+        required
+        autoComplete={
+          name === 'code'
+            ? 'off'
+            : joining
+              ? 'new-password'
+              : 'current-password'
+        }
+        minLength={name === 'password' && joining ? 15 : 1}
+        maxLength={256}
+      />
+      <button
+        type="button"
+        aria-label={(visible ? 'Hide ' : 'Show ') + label.toLowerCase()}
+        onClick={() => toggle(!visible)}
+      >
+        {visible ? <EyeIcon /> : <EyeSlashIcon />}
+      </button>
     </div>
   );
 }
@@ -54,17 +137,13 @@ function useAction() {
 }
 function Login({ setup }: { setup: boolean }) {
   const [joining, join] = useState(setup);
-  const { run, message, busy } = useAction();
+  const { run, message, busy, note } = useAction();
   return (
     <main className="login">
-      <div className="sleeve">
-        <Brand />
-        <div className="record">
-          <i />
-        </div>
-        <small>Music requests &amp; library management</small>
-      </div>
+      <Backdrops />
+      <Brand />
       <form
+        key={String(joining)}
         onSubmit={(e) => {
           const data = submit(e);
           void run(async () => {
@@ -73,62 +152,65 @@ function Login({ setup }: { setup: boolean }) {
           });
         }}
       >
-        <Brand />
-        <small>
-          {setup ? 'First-time setup' : joining ? 'Invitation' : 'Welcome back'}
-        </small>
         <h1>
           {setup
             ? 'Create administrator'
             : joining
               ? 'Join Lidseerr'
-              : 'Sign in'}
+              : 'Login with Lidseerr'}
         </h1>
         {joining && (
-          <label>
-            {setup ? 'Setup code' : 'Invitation code'}
-            <input name="code" required autoComplete="off" type="password" />
-          </label>
+          <Secret
+            name="code"
+            label={setup ? 'Setup code' : 'Invitation code'}
+            joining={joining}
+          />
         )}
-        <label>
-          Username
-          <input
-            name="username"
-            autoComplete="username"
-            required
-            maxLength={40}
-          />
-        </label>
-        <label>
-          Password
-          <input
-            name="password"
-            type="password"
-            autoComplete={joining ? 'new-password' : 'current-password'}
-            minLength={joining ? 15 : 1}
-            maxLength={256}
-            required
-          />
-        </label>
-        {joining && <p>Use at least 15 characters for your password.</p>}
+        <input
+          aria-label="Username"
+          placeholder="Username"
+          name="username"
+          autoComplete="username"
+          required
+          maxLength={40}
+        />
+        <Secret name="password" label="Password" joining={joining} />
+        {joining && (
+          <p className="hint">
+            {setup && (
+              <>
+                Paste the contents of the <b>setup-code</b> file.{' '}
+              </>
+            )}
+            Use at least 15 characters for your password.
+          </p>
+        )}
         <button className="primary" disabled={busy}>
-          {joining ? 'Create account' : 'Sign in'}
+          <ArrowRightEndOnRectangleIcon />
+          {joining ? 'Create account' : 'Sign In'}
         </button>
-        {!setup && (
-          <button
-            type="button"
-            className="plain"
-            onClick={() => join(!joining)}
-          >
-            {joining ? 'Back to sign in' : 'Use an invitation'}
-          </button>
-        )}
         <p role="alert">{message}</p>
+        {!setup && (
+          <>
+            <div className="divider">
+              {joining ? 'Already a member?' : 'New to Lidseerr?'}
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                note('');
+                join(!joining);
+              }}
+            >
+              {joining ? 'Back to sign in' : 'Use an invitation'}
+            </button>
+          </>
+        )}
       </form>
     </main>
   );
 }
-
 const reasons: Record<string, string> = {
   missing: 'Missing tracks',
   unmatched: 'Unmatched tracks',
@@ -178,7 +260,6 @@ function Imports({ session }: { session: Session }) {
     <>
       <section>
         <div>
-          <small>Library</small>
           <h1>Import Assistance</h1>
           <p>
             {admin
@@ -308,7 +389,6 @@ function Members({ session }: { session: Session }) {
     <>
       <section>
         <div>
-          <small>Administration</small>
           <h1>People</h1>
           <p>New members join as listeners. Changing access signs them out.</p>
         </div>
@@ -388,7 +468,6 @@ function Account({ session }: { session: Session }) {
   const { busy, message, run } = useAction();
   return (
     <>
-      <small>My account</small>
       <h1>{session.user.username}</h1>
       <p>
         {session.user.role === 'listener'
@@ -439,7 +518,6 @@ function Connection({ session }: { session: Session }) {
   const { busy, message, run, note } = useAction();
   return (
     <>
-      <small>Administration</small>
       <h1>Connection</h1>
       <article>
         <h2>Lidarr</h2>
@@ -488,7 +566,6 @@ function Activity({ session }: { session: Session }) {
   }, []);
   return (
     <>
-      <small>Administration</small>
       <h1>Activity</h1>
       <p role="status">
         {message || 'Most recent 50 access and import events'}
@@ -542,42 +619,170 @@ function Shell({ session }: { session: Session }) {
       window.removeEventListener('focus', check);
     };
   }, []);
+  const [query, search] = useState('');
+  const [menu, expand] = useState(false);
+  const [results, show] = useState(false);
+  const [drawer, open] = useState(false);
+  const [scrolled, shade] = useState(false);
+  const filtered = pages.filter((p) =>
+    p.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  function navigate(n: number) {
+    choose(n);
+    expand(false);
+    open(false);
+    show(false);
+    search('');
+    window.scrollTo(0, 0);
+  }
+  useEffect(() => {
+    const scroll = () => shade(window.scrollY > 8);
+    const dismiss = (event: Event) => {
+      const element = event.target as Element;
+      if (!element.closest('.profile')) expand(false);
+      if (!element.closest('.quick')) show(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        open(false);
+        expand(false);
+        show(false);
+      }
+    };
+    window.addEventListener('scroll', scroll);
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('scroll', scroll);
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, []);
+  const links = pages.map(({ name, icon: Icon }, n) => (
+    <button
+      key={name}
+      aria-current={page === n ? 'page' : undefined}
+      onClick={() => navigate(n)}
+    >
+      <Icon />
+      {name}
+    </button>
+  ));
   return (
     <div className="shell">
-      <aside>
+      {drawer && (
+        <button
+          className="shade"
+          aria-label="Close navigation"
+          onClick={() => open(false)}
+        />
+      )}
+      <aside className={drawer ? 'expanded' : ''}>
         <Brand />
-        <nav>
-          {pages.map(({ name, icon: Icon }, n) => (
-            <button
-              key={name}
-              aria-current={page === n ? 'page' : undefined}
-              onClick={() => choose(n)}
-            >
-              <Icon />
-              {name}
-            </button>
-          ))}
-        </nav>
-        <div className="identity">
-          <b>{session.user.username}</b>
-          <p>{session.user.role}</p>
-          <button
-            onClick={() =>
-              run(async () => {
-                await request('logout', session, {});
-                reloadAccounts();
-              })
-            }
-          >
-            <ArrowRightStartOnRectangleIcon />
-            Sign out
-          </button>
-          <p role="alert">{message}</p>
-        </div>
+        <nav>{links}</nav>
       </aside>
+      <header className={scrolled ? 'scrolled' : ''}>
+        <button
+          className="hamburger"
+          aria-label="Navigation"
+          aria-expanded={drawer}
+          onClick={() => open(!drawer)}
+        >
+          <Bars3BottomLeftIcon />
+        </button>
+        <div className="quick">
+          <MagnifyingGlassIcon />
+          <input
+            type="search"
+            aria-label="Search pages"
+            placeholder="Search pages"
+            value={query}
+            onChange={(e) => {
+              search(e.target.value);
+              show(true);
+            }}
+            onFocus={() => show(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && filtered.length)
+                navigate(pages.indexOf(filtered[0]));
+            }}
+          />
+          {results && query.trim() && (
+            <div className="popup">
+              {filtered.length ? (
+                filtered.map((p) => (
+                  <button
+                    key={p.name}
+                    onClick={() => navigate(pages.indexOf(p))}
+                  >
+                    <p.icon />
+                    {p.name}
+                  </button>
+                ))
+              ) : (
+                <p>No matching pages</p>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="profile">
+          <button
+            className="avatar"
+            aria-label="Account menu"
+            aria-expanded={menu}
+            onClick={() => expand(!menu)}
+          >
+            {session.user.username.slice(0, 1).toUpperCase()}
+          </button>
+          {menu && (
+            <div className="popup">
+              <div>
+                <b>{session.user.username}</b>
+                <p>{session.user.role}</p>
+              </div>
+              <button onClick={() => navigate(pages.length - 1)}>
+                <UserCircleIcon />
+                My account
+              </button>
+              <button
+                onClick={() =>
+                  run(async () => {
+                    await request('logout', session, {});
+                    reloadAccounts();
+                  })
+                }
+              >
+                <ArrowRightStartOnRectangleIcon />
+                Sign out
+              </button>
+              <p role="alert">{message}</p>
+            </div>
+          )}
+        </div>
+      </header>
       <main>
         <View session={session} />
       </main>
+      <nav className="mobile">
+        {pages.slice(0, 3).map(({ name, icon: Icon }, n) => (
+          <button
+            key={name}
+            aria-current={page === n ? 'page' : undefined}
+            onClick={() => navigate(n)}
+          >
+            <Icon />
+            {name === 'Import Assistance' ? 'Imports' : name}
+          </button>
+        ))}
+        {pages.length > 3 && (
+          <button aria-expanded={drawer} onClick={() => open(!drawer)}>
+            <EllipsisHorizontalIcon />
+            More
+          </button>
+        )}
+      </nav>
     </div>
   );
 }

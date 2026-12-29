@@ -1,3 +1,4 @@
+import { artworkSources, loadArt } from './artwork.mts';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -27,7 +28,12 @@ export function connection(address: string, key: string, http = false): Read {
   )
     throw Error('Invalid operator configuration');
   return async (route, params) => {
+    const art =
+      /^mediacover\/(artist\/[1-9]\d{0,8}\/fanart|album\/[1-9]\d{0,8}\/cover)\.jpg$/.test(
+        route,
+      );
     if (
+      !art &&
       !/^(system\/status|rootfolder|qualityprofile|metadataprofile|queue|album\/\d+|track|trackfile|manualimport)$/.test(
         route,
       )
@@ -51,6 +57,11 @@ export function connection(address: string, key: string, http = false): Read {
       if (length > 2_000_000) throw Error();
       chunks.push(chunk);
     }
+    if (art)
+      return response.headers.get('content-type')?.split(';')[0] ===
+        'image/jpeg'
+        ? Buffer.concat(chunks)
+        : null;
     return JSON.parse(Buffer.concat(chunks).toString());
   };
 }
@@ -60,6 +71,7 @@ export async function application(
   db: DatabaseSync,
   origin: string,
   lidarr?: Integration,
+  publicBackdrops = '',
 ) {
   const endpoint = new URL(origin);
   if (
@@ -106,10 +118,38 @@ export async function application(
     ['/', 'index.html', 'text/html'],
     ['/app.js', 'app.js', 'text/javascript'],
     ['/style.css', 'style.css', 'text/css'],
+    ['/style.woff2', 'style.woff2', 'font/woff2'],
+    ['/concert.webp', 'concert.webp', 'image/webp'],
+    [
+      '/THIRD_PARTY_NOTICES.md',
+      'THIRD_PARTY_NOTICES.md',
+      'text/plain; charset=utf-8',
+    ],
   ]) {
     const bytes = readFileSync(new URL('../dist/' + file, import.meta.url));
     app.get(route, async (_, reply) => reply.type(type).send(bytes));
   }
+  const sources = artworkSources(publicBackdrops);
+  let images: Buffer[] = [];
+  const ready =
+    lidarr && sources.length
+      ? loadArt(lidarr.read, sources).then((result) => {
+          images = result;
+        })
+      : undefined;
+  app.get('/api/v1/backdrops', async () => {
+    await ready;
+    return images.map((_, i) => '/backdrops/' + i);
+  });
+  app.get<{ Params: { index: string } }>(
+    '/backdrops/:index',
+    async (req, reply) => {
+      const i = req.params.index;
+      if (!/^[0-7]$/.test(i) || !images[Number(i)])
+        return reply.code(404).send();
+      return reply.type('image/jpeg').send(images[Number(i)]);
+    },
+  );
   app.get('/health', async () => ({ ok: !!db.prepare('SELECT 1').get() }));
   const requireUser = accounts(app, db, endpoint.protocol === 'https:');
   let busy = false;
@@ -209,7 +249,7 @@ if (import.meta.main) {
     };
   }
   const db = openDatabase();
-  const app = await application(db, origin, integration);
+  const app = await application(db, origin, integration, env.PUBLIC_BACKDROPS);
   app.addHook('onClose', async () => db.close());
   await app.listen({ host: '127.0.0.1', port });
   console.log('Lidseerr listening at', origin);

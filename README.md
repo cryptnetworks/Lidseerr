@@ -37,6 +37,7 @@ Changing a password revokes other sessions. Sessions expire after 30 minutes idl
 | PUBLIC_ORIGIN | Exact origin without a trailing slash. Defaults to loopback HTTP. For an HTTPS reverse proxy on the same host, use the public HTTPS origin, preserve its Host and keep the upstream private. |
 | LIDARR_URL | Optional administrator-supplied Lidarr address. See the [integration guide](docs/import-assistance.md). |
 | LIDARR_KEY_FILE | Optional owner-only file containing the API key. Required when configuring Lidarr. |
+| PUBLIC_BACKDROPS | Optional. Example `artist:12,album:45`. **Anyone who can reach sign-in can see these images.** Choose up to eight local Lidarr IDs with artwork suitable for public display. Leave unset to use only the bundled concert scene. |
 
 The server binds to 127.0.0.1. Use plain HTTP only for local development. The reverse proxy must terminate TLS for remote access. The application ignores forwarded headers and applies login limits per connecting IP, so users sharing a proxy also share that limit. The unauthenticated `GET /health` endpoint checks database availability.
 
@@ -62,3 +63,7 @@ The client lives in `web/`, the API in `server/` and shared data contracts in `s
 - [Frontend reuse policy](docs/frontend-reuse.md)
 - [Disposable matching lab](probes/lidarr/README.md)
 - [GitHub milestones](https://github.com/cryptnetworks/Lidseerr/milestones) · [MIT license](LICENSE)
+
+### Sign-in artwork
+
+With Lidarr configured, restart Lidseerr to load the selected artist fanart and album covers into memory. Only JPEGs up to 2 MB are accepted. Missing artwork falls back to the bundled scene when no selection loads. Multiple selections fade every six seconds unless reduced motion is enabled. Browsers load images from Lidseerr without contacting Lidarr or an external image service.
