@@ -14,7 +14,7 @@ export type Card = {
 
 export type Role = 'admin' | 'moderator' | 'listener';
 export type User = { username: string; role: Role; id: number };
-export type Session = { user: User; csrf: string };
+export type Session = { user: User; csrf: string; setupPending?: boolean };
 export type Holds = {
   configured: boolean;
   cards: Card[];
@@ -42,4 +42,32 @@ export type Discovery = {
   source?: Source;
   shelves: Shelf[];
   limited?: boolean;
+};
+
+export type Choice = { id: string; name: string };
+export type Inspection = { version: string } & (
+  | { folders: Choice[]; quality: Choice[]; metadata: Choice[] }
+  | { libraries: Choice[] }
+);
+export type Selection = {
+  root: string;
+  quality: string;
+  metadata: string;
+  library: string;
+};
+export type SetupService = {
+  name: Source;
+  configured: boolean;
+  active: boolean;
+  verified?: {
+    version: string;
+    checked: number;
+    selection: Selection;
+    summary: string;
+  };
+};
+export type SetupStatus = {
+  revision: number;
+  complete: boolean;
+  services: SetupService[];
 };

@@ -1,6 +1,13 @@
+import { setupRegistry } from './setup.mts';
+import { acquireLock } from './lock.mts';
+import { inspectLidarr } from './lidarr-setup.mts';
 import { registerJobs } from './jobs.mts';
 import { lidarrCatalog, registerDiscover } from './discover.mts';
-import { mediaLibraries, type Library } from './media.mts';
+import {
+  mediaCandidates,
+  type MediaCandidate,
+  type Library,
+} from './media.mts';
 import { artworkSources, loadArt, randomArtwork } from './artwork.mts';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
@@ -60,6 +67,7 @@ export async function application(
   lidarr?: Integration,
   publicBackdrops = '',
   media: Library[] = [],
+  candidates: MediaCandidate[] = [],
 ) {
   const endpoint = new URL(origin);
   if (
@@ -152,11 +160,13 @@ export async function application(
   app.get('/health', async () => ({ ok: !!db.prepare('SELECT 1').get() }));
   const requireUser = accounts(app, db, endpoint.protocol === 'https:');
   registerJobs(app, db, (req) => requireUser(req, 'admin'));
-  registerDiscover(
-    app,
-    requireUser,
-    catalog ? [...media, catalog.library] : media,
-  );
+  const setup = setupRegistry(db, lidarr, candidates);
+  const replace = registerDiscover(app, requireUser, [
+    ...media,
+    ...setup.libraries,
+    ...(catalog ? [catalog.library] : []),
+  ]);
+  setup.register(app, requireUser, replace);
   let busy = false;
   function snapshot(admin: boolean) {
     if (!lidarr) return { configured: false, cards: [] };
@@ -204,20 +214,9 @@ export async function application(
     body(req);
     if (!lidarr)
       throw new ApiError(409, 'Configure the server URL and key file first.');
-    const [status, folders, quality, metadata] = await Promise.all(
-      ['system/status', 'rootfolder', 'qualityprofile', 'metadataprofile'].map(
-        (r) => lidarr.read(r),
-      ),
+    const { version, folders, quality, metadata } = await inspectLidarr(
+      lidarr.read,
     );
-    const version = (status as { version: string }).version;
-    if (typeof version !== 'string' || !/^3\.\d+\.\d+\.\d+$/.test(version))
-      throw new ApiError(409, 'Expected a Lidarr 3.x server.');
-    if (
-      !Array.isArray(folders) ||
-      !Array.isArray(quality) ||
-      !Array.isArray(metadata)
-    )
-      throw Error();
     requireUser(req, 'admin');
     return {
       version,
@@ -244,15 +243,21 @@ if (import.meta.main) {
       read: connection(base, secret(file), env.ALLOW_PRIVATE_HTTP === '1'),
     };
   }
+  const candidates = mediaCandidates(env);
+  const release = acquireLock();
   const db = openDatabase();
   const app = await application(
     db,
     origin,
     integration,
     env.PUBLIC_BACKDROPS,
-    mediaLibraries(env),
+    [],
+    candidates,
   );
-  app.addHook('onClose', async () => db.close());
+  app.addHook('onClose', async () => {
+    db.close();
+    release();
+  });
   await app.listen({ host: '127.0.0.1', port });
   console.log('Lidseerr listening at', origin);
 }

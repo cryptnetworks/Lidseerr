@@ -65,6 +65,7 @@ test('version 1 upgrades preserve accounts and active sessions, and fail atomica
    DROP TABLE requests;
    DROP TABLE album_snapshots;
    DROP TABLE settings;
+   DROP TABLE connections;
    PRAGMA user_version=1;
    CREATE TABLE jobs(conflict INTEGER);
  `);
@@ -77,7 +78,7 @@ test('version 1 upgrades preserve accounts and active sessions, and fail atomica
   db.exec('DROP TABLE jobs');
   migrate(db);
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 2);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 3);
   assert.equal(
     db
       .prepare(
@@ -91,5 +92,26 @@ test('version 1 upgrades preserve accounts and active sessions, and fail atomica
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   db.exec('PRAGMA user_version=999');
   assert.throws(() => migrate(db, 'another'), /Unsupported/);
+  db.close();
+});
+
+test('v2 settings survive the wizard upgrade and a failed migration rolls back', () => {
+  const db = new DatabaseSync(':memory:');
+  migrate(db, 'first');
+  db.exec(`ALTER TABLE settings DROP COLUMN setupComplete;
+ UPDATE settings SET revision=7,weeklyLimit=2;
+ PRAGMA user_version=2;`);
+  assert.throws(() => migrate(db), /connections already exists/);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 2);
+  db.exec('DROP TABLE connections');
+  migrate(db);
+  assert.deepEqual(
+    {
+      ...db
+        .prepare('SELECT revision,weeklyLimit,setupComplete FROM settings')
+        .get(),
+    },
+    { revision: 7, weeklyLimit: 2, setupComplete: 0 },
+  );
   db.close();
 });

@@ -210,7 +210,7 @@ export function registerDiscover(
   authorize: (req: FastifyRequest, level?: 'admin') => unknown,
   libraries: Library[],
 ) {
-  const sources = libraries.map((l) => l.name);
+  let sources = libraries.map((l) => l.name);
   const artists = new Set<string>();
   const covers = new Map<string, { source: Library; id: string }>();
   const cache = new Map<string, { until: number; result: Promise<Shelf[]> }>();
@@ -258,6 +258,8 @@ export function registerDiscover(
         );
       const data = await browse(library, query.trim(), artist);
       authorize(req);
+      if (!libraries.includes(library))
+        throw new ApiError(409, 'Library changed. Refresh Discover.');
       const shelves = data
         .filter((s) => s.items.length)
         .map((s) =>
@@ -337,10 +339,24 @@ export function registerDiscover(
       }
       const value = await image.catch(() => null);
       authorize(req);
+      if (!libraries.includes(entry.source)) return reply.code(404).send();
       const type = value && mime(value);
       if (!type || !value || value.length > 2000000)
         return reply.code(404).send();
       return reply.type(type).send(value);
     },
   );
+
+  return function replaceLibrary(library: Library) {
+    const order = ['Plex', 'Jellyfin', 'Navidrome', 'Lidarr'];
+    libraries = [
+      ...libraries.filter((l) => l.name !== library.name),
+      library,
+    ].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+    sources = libraries.map((l) => l.name);
+    cache.clear();
+    covers.clear();
+    artists.clear();
+    images.clear();
+  };
 }

@@ -4,6 +4,10 @@ dist/
 .env*
 setup-code
 lidarr-key
+plex-key
+jellyfin-key
+navidrome-key
+*.env
 .lidseerr/
 data/
 *.log

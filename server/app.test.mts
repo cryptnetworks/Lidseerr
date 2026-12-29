@@ -51,7 +51,7 @@ async function lab(t: test.TestContext, secure = false) {
     return { call, enter };
   }
   const operator = client();
-  return { db, code, client, operator };
+  return { db, code, client, operator, app };
 }
 test('bootstrap expires, races safely and stays locked after reopening', async (t) => {
   const { db, code, operator } = await lab(t);
@@ -191,4 +191,86 @@ test('authentication attempts are throttled', async (t) => {
   const { operator } = await lab(t);
   for (let i = 0; i < 12; i++) await operator.call('login', {});
   assert.equal((await operator.call('login', {})).statusCode, 429);
+});
+
+test('case-insensitive account throttling holds across different client addresses', async (t) => {
+  const { app } = await lab(t);
+  const login = (username: string, i: number) =>
+    app.inject({
+      url: '/api/v1/login',
+      method: 'POST',
+      headers: { host: new URL(origin).host, origin },
+      remoteAddress: '192.0.2.' + i,
+      payload: { username, password },
+    });
+  for (let i = 1; i <= 6; i++)
+    assert.equal((await login('Anonymous', i)).statusCode, 401);
+  assert.equal((await login('ANONYMOUS', 7)).statusCode, 429);
+  assert.equal((await login('other', 7)).statusCode, 401);
+});
+
+test('session polling and invalid CSRF do not extend idle time, and stale admin actions require reauthentication', async (t) => {
+  const { operator, db, code } = await lab(t);
+  const { me, csrf, cookie } = await operator.enter('signup', {
+    ...admin,
+    code,
+  });
+  assert.equal(me.setupPending, true);
+  db.exec('UPDATE settings SET setupComplete=1');
+  const last = Date.now() - 60000;
+  db.prepare('UPDATE sessions SET active=?,created=?').run(last, last - 300000);
+  assert.equal((await operator.call('session')).json().setupPending, false);
+  assert.equal((await operator.call('invite', {})).statusCode, 403);
+  assert.equal(
+    (await operator.call('logout', {}, { 'x-csrf-token': 'invalid' }))
+      .statusCode,
+    403,
+  );
+  assert.equal(db.prepare('SELECT active FROM sessions').get()?.active, last);
+  const next = await operator.enter('login', admin);
+  assert.notEqual(next.cookie, cookie);
+  assert.notEqual(next.csrf, csrf);
+  assert.equal(
+    (await operator.call('holds', undefined, { cookie })).statusCode,
+    401,
+  );
+  assert.equal((await operator.call('invite', {})).statusCode, 200);
+});
+
+test('listener onboarding returns no setup state and cannot change another account', async (t) => {
+  const { operator, client, db, code } = await lab(t);
+  const first = await operator.enter('signup', { ...admin, code });
+  const invite = (await operator.call('invite', {})).json().code;
+  const guest = client();
+  const details = { username: 'listener', password: password + '-member' };
+  const { me } = await guest.enter('signup', { ...details, code: invite });
+  assert.equal('setupPending' in me, false);
+  assert.equal(
+    (
+      await guest.call('password', {
+        current: details.password,
+        password,
+        id: String(first.me.user.id),
+      })
+    ).statusCode,
+    400,
+  );
+  assert.equal(
+    (
+      await guest.call('password', {
+        current: password,
+        password: password + '-changed',
+      })
+    ).statusCode,
+    401,
+  );
+  assert.equal((await guest.call('logout', {})).statusCode, 200);
+  assert.equal((await guest.enter('login', details)).me.user.role, 'listener');
+  await operator.enter('login', admin);
+  const audit = JSON.stringify(db.prepare('SELECT * FROM events').all());
+  assert.ok(
+    [code, invite, password, first.csrf, first.cookie.split('=')[1]].every(
+      (secret) => !audit.includes(secret),
+    ),
+  );
 });

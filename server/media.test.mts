@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, token } from './database.mts';
 import { application } from './server.mts';
-import { mediaLibrary, mediaLibraries, type Library } from './media.mts';
+import { mediaLibrary, mediaCandidates, type Library } from './media.mts';
 import { lidarrCatalog } from './discover.mts';
 
 const folder = 'a'.repeat(32);
@@ -171,8 +171,8 @@ test('media destinations require scoped credentials and explicit HTTP opt-in per
   ])
     assert.throws(() => mediaLibrary('Plex', base, 'test', '1'));
   assert.throws(() => mediaLibrary('Jellyfin', 'https://10.0.0.1/', 'test'));
-  assert.throws(() => mediaLibraries({ PLEX_URL: 'https://10.0.0.1/' }));
-  assert.deepEqual(mediaLibraries({}), []);
+  assert.throws(() => mediaCandidates({ PLEX_URL: 'https://10.0.0.1/' }));
+  assert.deepEqual(mediaCandidates({}), []);
 });
 
 test('Lidarr catalog and shuffle share one read, suppress private fields and scope discographies', async () => {

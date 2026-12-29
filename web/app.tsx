@@ -1,4 +1,5 @@
-import { Discover, Libraries } from './Discover.tsx';
+import { Setup } from './Setup.tsx';
+import { Discover } from './Discover.tsx';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
@@ -316,7 +317,7 @@ function Imports({ session }: { session: Session }) {
             <h2>Lidarr is not connected</h2>
             <p>
               {admin
-                ? 'Open Connection for setup instructions.'
+                ? 'Open Setup for connection instructions.'
                 : 'Ask your administrator to connect a library.'}
             </p>
           </article>
@@ -544,49 +545,6 @@ function Account({ session }: { session: Session }) {
     </>
   );
 }
-function Connection({ session }: { session: Session }) {
-  const { busy, message, run, note } = useAction();
-  return (
-    <>
-      <h1>Connection</h1>
-      <article>
-        <h2>Lidarr</h2>
-        <p>
-          Set LIDARR_URL and LIDARR_KEY_FILE on the server and restart Lidseerr.
-          Test the connection to check the version, folders and profiles.
-        </p>
-        <button
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              const r = await request<{
-                version: string;
-                folders: number;
-                quality: number;
-                metadata: number;
-              }>('connection', session, {});
-              note(
-                'Lidarr ' +
-                  r.version +
-                  ' · ' +
-                  r.folders +
-                  ' root folders · ' +
-                  r.quality +
-                  ' quality profiles · ' +
-                  r.metadata +
-                  ' metadata profiles',
-              );
-            })
-          }
-        >
-          Test connection
-        </button>
-        <p role="status">{message}</p>
-      </article>
-      <Libraries session={session} />
-    </>
-  );
-}
 function Activity({ session }: { session: Session }) {
   const [rows, set] = useState<
     { actor: string; action: string; outcome: string; time: number }[]
@@ -629,13 +587,17 @@ function Shell({ session }: { session: Session }) {
     ...(admin
       ? [
           { name: 'People', icon: UsersIcon, view: Members },
-          { name: 'Connection', icon: SignalIcon, view: Connection },
+          { name: 'Setup', icon: SignalIcon, view: Setup },
           { name: 'Activity', icon: ClockIcon, view: Activity },
         ]
       : []),
     { name: 'My account', icon: UserCircleIcon, view: Account },
   ];
-  const [page, choose] = useState(0);
+  const [page, choose] = useState(() =>
+    admin && session.setupPending
+      ? pages.findIndex((p) => p.view === Setup)
+      : 0,
+  );
   const View = pages[page].view;
   const { run, message } = useAction();
   useEffect(() => {
@@ -810,6 +772,10 @@ function Shell({ session }: { session: Session }) {
           select={select}
           term={term}
           clear={() => navigate(0)}
+          done={(invite: boolean) => {
+            select(undefined);
+            navigate(invite ? pages.findIndex((p) => p.view === Members) : 0);
+          }}
         />
       </main>
       <nav className="mobile">

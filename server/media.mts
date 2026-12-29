@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Source, Music, Shelf } from '../shared/contracts.mts';
 import { privateDestination, bytes, secret } from './remote.mts';
 
@@ -53,21 +54,8 @@ function musician(id: unknown, name: unknown, art: unknown): Music {
   };
 }
 
-export function mediaLibrary(
-  name: Provider,
-  address: string,
-  key: string,
-  section = '',
-  http = false,
-): Library {
+function client(name: Provider, address: string, key: string, http: boolean) {
   const base = privateDestination(address.replace(/\/?$/, '/'), key, http);
-  if (name === 'Plex' && !/^[1-9]\d{0,8}$/.test(section))
-    throw Error('Set PLEX_SECTION_ID to the music section number.');
-  if (
-    name === 'Jellyfin' &&
-    !/^(?:[a-f\d]{32}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i.test(section)
-  )
-    throw Error('Set JELLYFIN_LIBRARY_ID to the music folder ID.');
   const nav = name === 'Navidrome';
   async function send(
     path: string,
@@ -120,6 +108,31 @@ export function mediaLibrary(
     if (data.status !== 'ok') throw Error('Navidrome unavailable');
     return data;
   }
+  return { base, send, get, nav };
+}
+
+const sectionPattern = /^[1-9]\d{0,8}$/;
+const uuidPattern =
+  /^(?:[a-f\d]{32}|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i;
+function libraryId(name: Provider, id: unknown) {
+  if (typeof id !== 'string') return '';
+  if (name === 'Plex') return sectionPattern.test(id) ? id : '';
+  if (name === 'Jellyfin')
+    return uuidPattern.test(id) && /[1-9a-f]/i.test(id)
+      ? id.replaceAll('-', '').toLowerCase()
+      : '';
+  return id === 'account' ? id : '';
+}
+export function mediaLibrary(
+  name: Provider,
+  address: string,
+  key: string,
+  section = '',
+  http = false,
+): Library {
+  const { get, send, nav } = client(name, address, key, http);
+  if (!nav && !libraryId(name, section))
+    throw Error('Set a valid music library ID for ' + name);
   async function browse(query: string, artist: string) {
     if (artist && !safeId(artist)) throw Error('Invalid artist');
     let albums: Music[],
@@ -267,22 +280,136 @@ export function mediaLibrary(
   };
 }
 
-export function mediaLibraries(env: NodeJS.ProcessEnv) {
-  const result: Library[] = [];
+type Choice = { id: string; name: string };
+export type MediaCandidate = {
+  name: Provider;
+  scope: string;
+  defaultId: string;
+  inspect: () => Promise<{ version: string; libraries: Choice[] }>;
+  connect: (id: string) => Library;
+};
+
+function versionNumber(raw: unknown) {
+  // Keep build labels and commit identifiers out of the setup response.
+  const parsed =
+    typeof raw === 'string' &&
+    /^v?(\d{1,6}(?:\.\d{1,9}){2,3})(?:[-+][a-z\d.-]{1,48})?(?: \([a-f\d]{5,40}\))?$/i.exec(
+      raw,
+    );
+  if (!parsed) throw Error('Invalid server version');
+  return parsed[1];
+}
+
+function candidate(
+  name: Provider,
+  url: string,
+  key: string,
+  section: string,
+  http: boolean,
+): MediaCandidate {
+  const { base, get } = client(name, url, key, http);
+  const defaultId = libraryId(name, section);
+  if (section && !defaultId) throw Error('Invalid library ID for ' + name);
+  const scope = createHash('sha256')
+    .update(JSON.stringify([name, base.href]))
+    .digest('hex');
+  async function inspect() {
+    const libraries: Choice[] = [];
+    const seen = new Set<string>();
+    function add(raw: unknown, label: unknown) {
+      const id = libraryId(name, raw);
+      if (!id || seen.has(id) || (defaultId && defaultId !== id)) return;
+      if (
+        typeof label !== 'string' ||
+        label.length > 128 ||
+        label.includes(key) ||
+        id.includes(key) ||
+        /[\\/\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label) ||
+        /[a-f0-9]{32}|(?:api[ _-]?key|token|password)\s*[:=]/i.test(label)
+      )
+        return;
+      const title = text(label);
+      if (!title) return;
+      seen.add(id);
+      libraries.push({ id, name: title });
+    }
+    let version: string;
+    if (name === 'Plex') {
+      const identity = fields((await get('identity', {})).MediaContainer);
+      if (!safeId(identity.machineIdentifier)) throw Error();
+      version = versionNumber(identity.version);
+      const sectionList = fields(
+        (await get('library/sections', {})).MediaContainer,
+      );
+      for (const row of rows(
+        sectionList.Directory ?? (sectionList.size === 0 ? [] : undefined),
+      )) {
+        if (row.type === 'artist') add(row.key, row.title);
+      }
+    } else if (name === 'Jellyfin') {
+      const info = await get('System/Info/Public', {});
+      if (
+        !/^jellyfin(?:[ .]server)?$/i.test(text(info.ProductName)) ||
+        !safeId(info.Id)
+      )
+        throw Error();
+      version = versionNumber(info.Version);
+      for (const row of rows((await get('Library/MediaFolders', {})).Items)) {
+        if (text(row.CollectionType).toLowerCase() === 'music')
+          add(row.Id, row.Name);
+      }
+    } else {
+      const data = await get('rest/getMusicFolders', {});
+      if (data.type !== 'navidrome') throw Error();
+      version = versionNumber(data.serverVersion);
+      // OpenSubsonic getArtist does not guarantee a musicFolderId filter.
+      // Offer only the whole account, never a misleading per-folder selection.
+      const folders = rows(fields(data.musicFolders).musicFolder ?? []);
+      if (
+        folders.some(
+          (row) => !Number.isSafeInteger(row.id) || Number(row.id) < 0,
+        )
+      )
+        throw Error();
+      if (folders.length)
+        add('account', 'All music available to this Navidrome account');
+    }
+    libraries.sort((a, b) => a.id.localeCompare(b.id));
+    return { version, libraries };
+  }
+  return {
+    name,
+    scope,
+    defaultId,
+    async inspect() {
+      try {
+        return await inspect();
+      } catch {
+        // Upstream errors and JSON parse failures can include secrets or paths.
+        throw Error('Could not inspect ' + name + ' music libraries.');
+      }
+    },
+    connect(id) {
+      const selected = libraryId(name, id);
+      if (!selected || (defaultId && defaultId !== selected))
+        throw Error('Invalid music library selection.');
+      return mediaLibrary(name, url, key, selected, http);
+    },
+  };
+}
+
+export function mediaCandidates(env: NodeJS.ProcessEnv): MediaCandidate[] {
+  const result: MediaCandidate[] = [];
   for (const name of ['Plex', 'Jellyfin', 'Navidrome'] as const) {
     const prefix = name.toUpperCase();
     const url = env[prefix + '_URL'],
       file = env[prefix + '_KEY_FILE'];
     const section =
-      name === 'Plex'
-        ? env.PLEX_SECTION_ID
-        : name === 'Jellyfin'
-          ? env.JELLYFIN_LIBRARY_ID
-          : undefined;
+      env[name === 'Plex' ? 'PLEX_SECTION_ID' : prefix + '_LIBRARY_ID'] ?? '';
     if (!url && !file && !section) continue;
     if (!url || !file) throw Error('Provide URL and key file for ' + name);
     result.push(
-      mediaLibrary(
+      candidate(
         name,
         url,
         secret(file),

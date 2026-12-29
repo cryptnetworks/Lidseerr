@@ -2,7 +2,7 @@
 
 A self-hosted music request application for Lidarr, inspired by [Seerr](https://docs.seerr.dev/).
 
-**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Local accounts, invitations, roles, administrator connection tests, Import Assistance and an activity log are included. Music request submission, approvals, playback and notifications remain future work.
+**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Local accounts, invitations, roles, a four-service setup wizard, Import Assistance and an activity log are included. Music request submission, approvals, playback and notifications remain future work.
 
 ## Run locally
 
@@ -18,32 +18,34 @@ pnpm start
 
 Open [Lidseerr on loopback](http://127.0.0.1:5056). The initialization command prints the path to a private setup code file. Enter its contents once to create the first administrator. Use a password of 15–256 characters. The setup code expires after 24 hours. Before the first account exists, run `pnpm init-db --renew` to replace an expired code. After setup, remove the spent code file. Later launches require only `pnpm start` unless you changed the client.
 
+On first administrator sign-in, follow **Setup** to test Lidarr, select a root folder and profiles, and choose which music libraries to share. Each service is optional. **Save** applies that service immediately. **Finish setup** opens Discover. You can return to Setup at any time. Follow the [four-service setup guide](docs/media-libraries.md) to prepare credentials before testing.
+
 Use **People** to generate a one-use invitation, share the code privately and have the recipient select **Use an invitation**. Invitations expire after 24 hours. Administrators can revoke unused codes. Changes to roles, access or invitations require an administrator sign-in within five minutes. Changing someone's access signs them out. Self-demotion and self-disablement are blocked.
 
 | Access | Capabilities |
 | --- | --- |
 | Listener | Browse and search shared libraries, open albums and discographies, and change own password. No import diagnostics or staff data. |
 | Moderator | Listener access plus read-only Import Assistance. |
-| Administrator | Scan and recheck imports, open Lidarr, test connectivity, manage accounts and invitations, review recent activity. |
+| Administrator | Scan and recheck imports, open Lidarr, configure services, manage accounts and invitations, review recent activity. |
 
-Changing a password revokes other sessions. Sessions expire after 30 minutes idle or seven days absolute. There is no password reset or offline administrator recovery command yet. Keep a second trusted administrator and protected backups. Do not use this development build for public deployment.
+Changing a password revokes other sessions. Sessions expire after 30 minutes idle or seven days absolute. If locked out, follow the [offline administrator recovery procedure](docs/authentication.md). Recovery signs out everyone and revokes outstanding invitations. Keep a second trusted administrator and protected backups. Do not use this development build for public deployment.
 
 ## Configuration
 
 [Connect Plex, Jellyfin or Navidrome](docs/media-libraries.md) using server-side files. Use only libraries intended for **every signed-in user**. A connected media server does not provide login or playback.
 
-**Upgrading from v1** — back up the private data directory before starting. The first startup migrates SQLite automatically. See [storage, rollback and worker readiness](docs/storage.md).
+**Upgrading from schema 1 or 2** requires a backup of the private data directory before starting. The first startup migrates SQLite to schema 3. Administrators see Setup once. Reconfirm account-wide sharing for Navidrome if previously configured without a library ID. See [storage, rollback and worker readiness](docs/storage.md).
 
 | Variable | Purpose |
 | --- | --- |
 | LIDSEERR_DATA | Local persistent directory, default `~/.lidseerr`. Use the same value for initialization and startup. |
 | PORT | Loopback port, default 5056. |
 | PUBLIC_ORIGIN | Exact origin without a trailing slash. Defaults to loopback HTTP. For an HTTPS reverse proxy on the same host, use the public HTTPS origin, preserve its Host and keep the upstream private. |
-| LIDARR_URL | Optional administrator-supplied Lidarr address. See the [integration guide](docs/import-assistance.md). |
+| LIDARR_URL | Optional operator-supplied Lidarr address. See the [integration guide](docs/import-assistance.md). |
 | LIDARR_KEY_FILE | Optional owner-only file containing the API key. Required when configuring Lidarr. |
 | PUBLIC_BACKDROPS | Optional. Use `random` for library-wide artist fanart or choose up to eight IDs such as `artist:12,album:45`. **Anyone who can reach sign-in can see the selected art. Random mode includes current and future artists.** Leave unset to use only the bundled concert scene. |
 
-The server binds to 127.0.0.1. Use plain HTTP only for local development. The reverse proxy must terminate TLS for remote access. The application ignores forwarded headers and applies login limits per connecting IP, so users sharing a proxy also share that limit. The unauthenticated `GET /health` endpoint checks database availability.
+The server binds to 127.0.0.1. Use plain HTTP only for local development. The reverse proxy must terminate TLS for remote access. The application ignores forwarded headers and limits logins by both username and connecting IP, so users sharing a proxy also share that limit. The unauthenticated `GET /health` endpoint checks database availability.
 
 ## From the standalone Import Assistance preview
 

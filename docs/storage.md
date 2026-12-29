@@ -2,13 +2,14 @@
 
 ## Installation and upgrades
 
-Run one Lidseerr process with its SQLite files on local storage. Use `pnpm init-db` once for a new installation. A missing database stops startup. For an existing version 1 installation, stop the application and take a consistent, encrypted backup of its complete private data directory before starting the new build. Keep secrets outside the repository. The database upgrades automatically to version 2 when opened. Existing accounts, session digests, invitations, holds and audit events stay in place.
+Run one Lidseerr process with its SQLite files on local storage. Use `pnpm init-db` once for a new installation. A missing database stops startup. For an existing version 1 or 2 installation, stop the application and take a consistent, encrypted backup of its complete private data directory before starting the new build. Keep secrets outside the repository. The database upgrades automatically to version 3 when opened. Existing accounts, session digests, invitations, holds and audit events stay in place.
 
 All schema steps run under one SQLite write transaction. Unknown versions fail closed and a migration error rolls back its changes. Check the error locally, correct the underlying problem and retry. To revert a successful upgrade, stop the app, preserve the upgraded directory for investigation and restore the complete pre-upgrade directory into an empty location using the previous build. Never mix database, WAL or shared-memory files from different snapshots. Invalidate restored sessions and outstanding account invitations before exposing the restored service. Review any state that changed after the backup.
 
 ## Data rules
 
-- A single settings row reserves the policy revision, weekly quota and selected profile and root folder IDs. Credentials stay outside this table.
+- A single settings row tracks the revision, weekly quota, selected Lidarr profile and root folder IDs and whether the administrator finished the wizard. This flag is independent of the permanent first-account lock.
+- The connections table records a destination digest, provider version, library ID, display summary and verification time. Changing the destination invalidates the previous selection. Credentials remain in operator-owned files. Each save checks the current revision and commits the new settings and audit event together. See [connection setup](media-libraries.md) for pinning and upgrade behavior.
 - Each request references a display snapshot with its release group, external artist identifier, optional Lidarr album ID and observation time. A composite foreign key prevents binding it to a snapshot for another release group.
 - The release group key is case-insensitive. Pending and approved requests stay unique until finished, including requests held for review. Withdrawal, decline or completion frees the key while preserving the record. Following the same request twice violates the follower primary key.
 - These constraints support the upcoming request service. Quotas, permissions, moderation and creation of related events and jobs still need to be applied together by that service.

@@ -119,11 +119,24 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
   );
   transaction(db, () => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (version === 2) return;
+    if (version === 3) return;
     if (version === 0 && setupCode) createAccounts(db, setupCode);
-    else if (version !== 1)
+    else if (version !== 1 && version !== 2)
       throw Error('Unsupported or uninitialized database');
-    createRequestStorage(db);
+    if (version !== 2) createRequestStorage(db);
+    db.exec(`
+     ALTER TABLE settings ADD COLUMN setupComplete INTEGER NOT NULL DEFAULT 0 CHECK(setupComplete IN (0,1));
+     CREATE TABLE connections(
+      source TEXT PRIMARY KEY CHECK(source IN ('Lidarr','Plex','Jellyfin','Navidrome')),
+      scope TEXT NOT NULL,
+      version TEXT NOT NULL,
+      library TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      checked INTEGER NOT NULL,
+      CHECK((source='Lidarr')=(library=''))
+     ) STRICT;
+     PRAGMA user_version=3;
+    `);
   });
 }
 export function initialized(db: DatabaseSync) {

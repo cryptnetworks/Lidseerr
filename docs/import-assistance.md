@@ -10,7 +10,7 @@ Use a dedicated, owner-only key file outside the repository. Supply the Lidarr U
 LIDARR_URL=https://192.168.1.10:8686/ LIDARR_KEY_FILE="$HOME/.config/lidseerr/lidarr-key" pnpm start
 ```
 
-Use **Connection → Test connection** to read the version and counts of root folders, quality profiles and metadata profiles. A successful check does not configure download defaults. The key stays in the server-side file. Keep the same URL to preserve the scope of existing holds.
+In **Setup → Lidarr**, select **Test connection** to check the Lidarr 3.x version and list accessible root folders, quality profiles and metadata profiles. Select one of each and choose **Save Lidarr** to store defaults for future requests. Testing and saving leave Lidarr monitoring, downloads and files untouched. The key stays in the server-side file. Keep the same URL to preserve the scope of existing holds.
 
 Replace the example with your Lidarr base URL. Only literal private IPv4 addresses and 127.0.0.1 are supported. An optional base path is allowed. HTTPS requires a valid certificate for the IP. Use NODE_EXTRA_CA_CERTS for a private CA. Local loopback permits HTTP. For an isolated private LAN only, ALLOW_PRIVATE_HTTP=1 opts into sending the API key without transport encryption. No redirects are followed.
 

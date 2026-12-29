@@ -64,9 +64,17 @@ function validate(password: string) {
   if (password.length < 15 || password.length > 256)
     throw new ApiError(400, 'Use a password with 15–256 characters.');
 }
+export function hashPassword(password: string) {
+  validate(password);
+  return derive(password);
+}
 async function verify(password: string, stored?: string) {
-  const candidate = await derive(password, stored?.split(':')[0]);
-  if (!stored || !timingSafeEqual(Buffer.from(stored), Buffer.from(candidate)))
+  const valid = stored && /^[a-f0-9]{32}:[a-f0-9]{64}$/.test(stored);
+  const candidate = await derive(
+    password,
+    valid ? stored.split(':')[0] : undefined,
+  );
+  if (!valid || !timingSafeEqual(Buffer.from(stored), Buffer.from(candidate)))
     throw new ApiError(401, 'Incorrect username or password.');
 }
 
@@ -85,6 +93,12 @@ export function accounts(
   const authLimit = {
     config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
   };
+  const loginLimit = app.createRateLimit({
+    max: 6,
+    timeWindow: '1 minute',
+    keyGenerator: (req) =>
+      digest(body(req, 'username', 'password').username.toLowerCase()),
+  });
   function event(user: string, action: string, key: string) {
     db.prepare('INSERT INTO events VALUES(?,?,?,?,?)').run(
       key,
@@ -94,7 +108,7 @@ export function accounts(
       'success',
     );
   }
-  function session(req: FastifyRequest, touch = true) {
+  function session(req: FastifyRequest) {
     const raw = req.cookies[name] ?? '';
     const now = Date.now();
     const found = db
@@ -103,11 +117,6 @@ export function accounts(
  WHERE s.hash=? AND u.enabled=1 AND s.active>? AND s.created>?`,
       )
       .get(digest(raw), now - idle, now - life) as Member | undefined;
-    if (found && touch)
-      db.prepare('UPDATE sessions SET active=? WHERE hash=?').run(
-        now,
-        digest(raw),
-      );
     return found;
   }
   function requireUser(
@@ -126,6 +135,10 @@ export function accounts(
       deny();
     if (level === 'recent' && Date.now() - user.created > 300000)
       throw new ApiError(403, 'Sign out and sign back in to manage access.');
+    db.prepare('UPDATE sessions SET active=? WHERE hash=?').run(
+      Date.now(),
+      digest(req.cookies[name]!),
+    );
     return user;
   }
   function start(req: FastifyRequest, reply: FastifyReply, id: number) {
@@ -144,11 +157,19 @@ export function accounts(
     return { ok: true };
   }
   app.get('/api/v1/session', async (req) => {
-    const user = session(req, false);
+    const user = session(req);
     return user
       ? {
           user: { id: user.id, username: user.username, role: user.role },
           csrf: digest('csrf:' + req.cookies[name]),
+          ...(user.role === 'admin'
+            ? {
+                setupPending:
+                  db
+                    .prepare('SELECT setupComplete FROM settings WHERE id=1')
+                    .get()?.setupComplete !== 1,
+              }
+            : {}),
         }
       : { setup: !initialized(db) };
   });
@@ -194,20 +215,27 @@ export function accounts(
   });
   app.post('/api/v1/login', authLimit, async (req, reply) => {
     const { username, password } = body(req, 'username', 'password');
+    const limit = await loginLimit(req);
+    if (!limit.isAllowed && limit.isExceeded)
+      throw new ApiError(429, 'Too many attempts. Try again in a minute.');
+    if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(username) || password.length > 256)
+      throw new ApiError(401, 'Incorrect username or password.');
     const account = db
       .prepare('SELECT * FROM users WHERE enabled=1 AND username=?')
       .get(username);
     await verify(password, account?.password as string | undefined);
-    if (
-      !account ||
-      !db
-        .prepare(
-          'SELECT 1 FROM users WHERE id=? AND enabled=1 AND password=? AND role=?',
-        )
-        .get(account.id, account.password, account.role)
-    )
-      deny();
-    return start(req, reply, Number(account.id));
+    return transaction(db, () => {
+      if (
+        !account ||
+        !db
+          .prepare(
+            'SELECT 1 FROM users WHERE id=? AND enabled=1 AND password=? AND role=?',
+          )
+          .get(account.id, account.password, account.role)
+      )
+        deny();
+      return start(req, reply, Number(account.id));
+    });
   });
   app.post('/api/v1/logout', async (req, reply) => {
     requireUser(req);
