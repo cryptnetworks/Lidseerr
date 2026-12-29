@@ -10,7 +10,9 @@ curl --proto '=https' -fsSL --retry 3 "https://github.com/aquasecurity/trivy/rel
 echo "$digest  trivy.tar.gz" | sha256sum -c -
 tar xzf trivy.tar.gz trivy
 ./trivy image --input runtime.tar --scanners vuln --format json --output candidate/scan.json --no-progress
-jq -er '.Results | length>0' candidate/scan.json >/dev/null
+jq -er '.Metadata.OS.Family == "alpine" and
+  any(.Results[]; .Type == "alpine") and
+  any(.Results[]; .Type == "node-pkg")' candidate/scan.json >/dev/null
 jq -r '[.Results[].Vulnerabilities[]? | select(.Severity=="HIGH" or .Severity=="CRITICAL")] |
   unique_by(.VulnerabilityID,.PkgName) | .[] | [.VulnerabilityID,.Severity,.PkgName,.InstalledVersion,.FixedVersion] | @tsv' candidate/scan.json | tee candidate/blockers.tsv
 test ! -s candidate/blockers.tsv

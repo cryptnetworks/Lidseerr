@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { digest, migrate, token } from '../server/database.mts';
 import { application } from '../server/server.mts';
+import type { Read } from '../server/service.mts';
+import { previewRead } from './preview-catalog.mts';
 import type { Library } from '../server/media.mts';
 import type { Card, RequestList } from '../shared/contracts.mts';
 
@@ -13,7 +15,7 @@ const origin = 'https://music.example.test',
 const privateValue = 'fixture-private-marker';
 const [guest, admin, moderator, owner, follower, other] = [0, 1, 2, 3, 4, 5];
 
-async function fixture(t: TestContext, library?: Library) {
+async function fixture(t: TestContext, library?: Library, source?: Read) {
   const db = new DatabaseSync(':memory:');
   migrate(db, true);
   db.exec(`INSERT INTO users VALUES
@@ -35,9 +37,11 @@ async function fixture(t: TestContext, library?: Library) {
     origin,
     {
       base,
-      read: async () => {
-        throw Error(privateValue);
-      },
+      read:
+        source ??
+        (async () => {
+          throw Error(privateValue);
+        }),
     },
     '',
     library ? [library] : [],
@@ -332,3 +336,42 @@ test('idle and absolute session limits are independent around the 30-minute and 
   age.run(now - 60 * minute, now - 30 * minute, follower);
   await call(follower, 'requests', undefined, 401);
 });
+
+for (const action of ['scan', 'recheck']) {
+  test(
+    'revocation during an unlinked ' +
+      action +
+      ' leaves the prior evidence and audit unchanged',
+    async (t) => {
+      let revokeOn = '',
+        revoked = false;
+      const { db, call } = await fixture(
+        t,
+        undefined,
+        async (route, params) => {
+          const data = await previewRead(route, params);
+          if (route === revokeOn) {
+            db.prepare('DELETE FROM sessions WHERE userId=?').run(admin);
+            revoked = true;
+          }
+          return data;
+        },
+      );
+      let route = 'holds/scan';
+      if (action === 'recheck') {
+        const first = (await call(admin, route, {})).json().cards;
+        assert.equal(first.length, 1);
+        route = 'holds/' + first[0].key;
+      }
+      const evidence = () => ({
+        cards: db.prepare('SELECT key,data FROM holds').all(),
+        events: db.prepare('SELECT * FROM events').all(),
+      });
+      const before = evidence();
+      revokeOn = action === 'scan' ? 'queue' : 'manualimport';
+      await call(admin, route, {}, 401);
+      assert.equal(revoked, true);
+      assert.deepEqual(evidence(), before);
+    },
+  );
+}

@@ -31,7 +31,7 @@ RUN --network=none rm -f server/*.test.mts \
 # empty root using Alpine's signing keys. Preserve the complete apk database.
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runtime
 RUN mkdir -p /runtime/etc/apk /runtime/usr/local/bin \
- && cp -R /etc/apk/keys /runtime/etc/apk/ \
+ && cp -RL /etc/apk/keys /runtime/etc/apk/ \
  && echo 'https://dl-cdn.alpinelinux.org/alpine/v3.25/main' > /runtime/etc/apk/repositories \
  && apk --root /runtime --no-cache add --initdb --no-scripts \
       musl=1.2.6-r7 libstdc++=15.2.0-r9 libgcc=15.2.0-r9 libatomic=15.2.0-r9 \

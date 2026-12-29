@@ -62,8 +62,13 @@ async function screen(browser: Browser, width: number, cold = false) {
     pageErrors++;
   });
   page.on('response', (response) => {
-    if (response.status() < 400) return;
     const path = new URL(response.url()).pathname;
+    if (path.startsWith('/api/v1/'))
+      check(
+        response.headers()['cache-control']?.includes('no-store') === true,
+        'private response must not be cached',
+      );
+    if (response.status() < 400) return;
     const action =
       path.match(
         /^\/api\/v1\/(setup|requests|holds|album|discover|session|signup|login|invite|notifications)\b/,
@@ -195,8 +200,10 @@ async function signup(page: Page, username: string) {
     await password.evaluate((input) => input === document.activeElement),
     'Tab to password',
   );
-  await password.fill(token());
+  const secret = token();
+  await password.fill(secret);
   await password.press('Enter');
+  return secret;
 }
 async function walk(
   browser: Browser,
@@ -237,7 +244,7 @@ async function walk(
   await member.goto(origin);
   await activate(member, 'Use an invitation');
   await member.getByLabel('Invitation code', { exact: true }).fill(code);
-  await signup(member, 'listener');
+  const listenerPassword = await signup(member, 'listener');
   await member.locator('.music-card').first().waitFor();
   await scan(member, 'Discover');
   const search = member.getByRole('searchbox');
@@ -274,19 +281,23 @@ async function walk(
   await scan(member, 'album dialog');
   stage('Escape restores album focus');
   await member.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden' });
+  // The browser hides a native dialog before dispatching close. Wait for
+  // React to finish unmounting it before activating the same album again.
+  await member.locator('dialog').waitFor({ state: 'detached' });
   check(
     await first.evaluate((el) => el === document.activeElement),
     'focus returned to album',
   );
   await member.keyboard.press('Enter');
+  stage('reopen album');
+  await dialog.waitFor();
   await activate(dialog, 'Request album');
   await dialog
     .getByRole('status')
     .filter({ hasText: 'Pending review' })
     .waitFor();
   await member.keyboard.press('Escape');
-  await dialog.waitFor({ state: 'hidden' });
+  await member.locator('dialog').waitFor({ state: 'detached' });
   const mobile = member.locator('nav.mobile');
   await activate(mobile, 'My Requests');
   await member
@@ -346,6 +357,37 @@ async function walk(
   check(
     result.searches === 1 && result.monitors === 1 && result.attempts === 2,
     'single scoped submission',
+  );
+
+  // Use a second tab in the same browser profile to sign the operator out.
+  // The original tab must remove the card before a listener signs in.
+  const second = await admin.context().newPage();
+  await second.goto(origin);
+  await activate(second, 'Account menu');
+  await activate(second, 'Sign out');
+  stage('cross-tab sign-out');
+  await button(admin, 'Sign In').waitFor();
+  await button(second, 'Sign In').waitFor();
+  check(!(await hold.count()), 'stale staff evidence after logout');
+  await admin.getByLabel('Username', { exact: true }).fill('listener');
+  await admin.getByLabel('Password', { exact: true }).fill(listenerPassword);
+  await activate(admin, 'Sign In');
+  stage('listener after administrator');
+  await button(sidebar, 'My Requests').waitFor();
+  await button(second.locator('aside nav'), 'My Requests').waitFor();
+  await second.goto(origin + '/ready');
+  await second.goBack();
+  await admin.reload();
+  for (const page of [admin, second]) {
+    await button(page.locator('aside nav'), 'My Requests').waitFor();
+    check(
+      !(await button(page, 'Import Assistance').count()) &&
+        !(await page.locator('.hold-card').count()),
+      'staff controls after account switch',
+    );
+  }
+  console.log(
+    JSON.stringify({ sharedProfile: 'logout, switch, Back, reload' }),
   );
 }
 

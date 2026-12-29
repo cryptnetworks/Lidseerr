@@ -637,13 +637,10 @@ header {
   margin: 0 auto 0 0;
   min-width: 0;
 }
-.rail-title button,
-.music-card {
+.rail-title button {
   background: transparent;
   border: 0;
   padding: 0;
-}
-.rail-title button {
   color: #cbd5e1;
   min-width: 34px;
 }
@@ -693,11 +690,18 @@ header {
 }
 .music-card {
   display: block;
+  padding: 0;
+  border: 0;
   align-self: start;
   min-width: 0;
   text-align: left;
   scroll-snap-align: start;
   scroll-margin-block: 5rem 7rem;
+}
+.music-card,
+.music-card:hover {
+  background: #111827;
+  color: #f9fafb;
 }
 .music-card.artist {
   text-align: center;

@@ -74,7 +74,6 @@ def derive(archive, arch, revision, output):
         (output / "manifest.json").write_bytes(raw)
         (output / "digest.txt").write_text(image["digest"] + "\n")
         (output / "config.txt").write_text(manifest["config"]["digest"] + "\n")
-        print("Verified", revision, arch, image["digest"])
         # Docker archive retains the exact compressed blobs and config from the OCI image.
         with tarfile.open(output.parent / "runtime.tar", "w") as runtime:
             def add(name, data):
@@ -89,6 +88,7 @@ def derive(archive, arch, revision, output):
                 layers.append(name)
             add("manifest.json", json.dumps([dict(Config="config.json",
                 RepoTags=["lidseerr:smoke"], Layers=layers)]).encode())
+        print("Verified", revision, arch, image["digest"])
 
 
 if __name__ == "__main__":

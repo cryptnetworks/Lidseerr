@@ -68,6 +68,7 @@ This copies the trusted preview database through SQLite backup, then adds accoun
 The client lives in `web/`, the API in `server/` and shared data contracts in `shared/`. The build rejects server and lab code in the browser bundle. The current implementation uses Node SQLite in WAL mode and explicit versioned SQL. Account data, hashed sessions, invitations, holds, requests, jobs and audit events share one database. The API uses Argon2id for passwords and stores only hashes of invitation codes.
 
 - [Developer workflow and CI](docs/development.md)
+- [Linux arm64 and amd64 beta images and verification](docs/beta-verification.md)
 - [Lidarr compatibility matrix](docs/lidarr-compatibility.md)
 - [Import Assistance and Lidarr configuration](docs/import-assistance.md)
 - [Product and architecture](docs/design.md)
