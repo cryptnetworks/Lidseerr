@@ -9,5 +9,13 @@
     "types": ["node", "react", "react-dom"],
     "skipLibCheck": true
   },
-  "include": ["*.mts", "server/*.mts", "web/*.tsx", "web/*.mts"]
+  "include": [
+    "*.mts",
+    "server/**/*.mts",
+    "web/**/*.tsx",
+    "web/**/*.mts",
+    "shared/**/*.mts",
+    "probes/lidarr/**/*.mts",
+    "tools/*.mts"
+  ]
 }

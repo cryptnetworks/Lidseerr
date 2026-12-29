@@ -7,3 +7,4 @@ lidarr-key
 .lidseerr/
 data/
 *.log
+.pnpm-store/
