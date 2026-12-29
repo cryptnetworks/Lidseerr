@@ -10,6 +10,8 @@ Schema 7 retires setup codes. If nobody claimed the installation, isolate the ho
 
 ## Backup and restore
 
+Run the [disposable backup and rollback rehearsal](restore-drill.md) before upgrades.
+
 - Stop Lidseerr. Back up the entire `LIDSEERR_DATA` directory, including `lidseerr.sqlite`, any SQLite sidecars and **the matching `managed-credentials/` directory**. Preserve ownership and permissions. Retain operator settings and external credential files separately. Encrypt backups and restrict access.
 - Managed keys, complete channel configurations and browser push keys are private files in plaintext. SQLite stores opaque handles, service URLs and configuration metadata. Protect the service account and host. A database alone cannot restore these credentials. Mismatched, missing or unsafe files can block startup or delivery.
 - Restore one snapshot into an empty private directory on the matching build. Keep network access isolated, automatic restarts off and both `LIDARR_SUBMISSION_URL` and `DISCORD_WEBHOOK_FILE` unset. Saved notification agents can resume **without** environment variables. For a claimed schema 8 installation, run [offline recovery](authentication.md#recover-an-existing-administrator) before starting a restored copy to revoke sessions and invitations, pause submissions and disable external alerts. Reconcile work completed since the snapshot before reconnecting. A restored queue may contain already delivered work.

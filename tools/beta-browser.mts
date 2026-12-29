@@ -1,0 +1,405 @@
+// Run against the compiled application and the disposable Lidarr fixture.
+// Never start a trace or print browser errors, markup, form data or cookies.
+import axe from 'axe-core';
+import {
+  chromium,
+  firefox,
+  webkit,
+  type Browser,
+  type Locator,
+  type Page,
+} from 'playwright';
+import { token } from '../server/database.mts';
+import { beta, origin } from './beta.mts';
+
+const name = process.argv[2];
+if (name !== 'chromium' && name !== 'firefox' && name !== 'webkit')
+  throw Error('Choose chromium, firefox or webkit.');
+const engine = { chromium, firefox, webkit }[name];
+const widths = [320, 390, 768, 1280];
+let step = 'launch',
+  failures = 0,
+  scans = 0,
+  pageErrors = 0,
+  external = 0;
+const diagnostics: string[] = [];
+const stage = (label: string) => {
+  step = label;
+};
+function check(ok: boolean, label: string) {
+  if (!ok) {
+    failures++;
+    console.error(JSON.stringify({ step, failed: label }));
+  }
+}
+const button = (scope: Page | Locator, label: string) =>
+  scope.getByRole('button', { name: label, exact: true });
+const text = (scope: Page | Locator, label: string) =>
+  scope.getByText(label, { exact: true }).waitFor();
+async function activate(scope: Page | Locator, label: string) {
+  stage(label);
+  await button(scope, label).click();
+}
+async function screen(browser: Browser, width: number, cold = false) {
+  const context = await browser.newContext({
+    viewport: { width, height: 900 },
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+    locale: 'en-US',
+  });
+  context.setDefaultTimeout(12000);
+  await context.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) {
+      external++;
+      return route.abort();
+    }
+    if (cold && url.pathname === '/api/v1/backdrops') return route.abort();
+    return route.continue();
+  });
+  const page = await context.newPage();
+  page.on('pageerror', () => {
+    pageErrors++;
+  });
+  page.on('response', (response) => {
+    if (response.status() < 400) return;
+    const path = new URL(response.url()).pathname;
+    const action =
+      path.match(
+        /^\/api\/v1\/(setup|requests|holds|album|discover|session|signup|login|invite|notifications)\b/,
+      )?.[1] ?? 'other';
+    diagnostics.push(action + ' ' + response.status());
+  });
+  return page;
+}
+
+// Return structural diagnostics only. Even axe's normal "target" selectors
+// and failure summaries can contain attributes or text from the current page.
+async function scan(page: Page, label: string, sizes = widths) {
+  const original = page.viewportSize()!;
+  if (!(await page.evaluate(() => 'axe' in window)))
+    await page.evaluate(axe.source);
+  for (const width of sizes) {
+    stage(label + ' ' + width);
+    await page.setViewportSize({ width, height: 900 });
+    const info = await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise(requestAnimationFrame);
+      const describe = (el?: Element | null) =>
+        el
+          ? [
+              el.localName,
+              ...[...el.classList].filter((v) => /^[a-z-]{1,30}$/.test(v)),
+            ].join('.')
+          : '';
+      const results = await (window as unknown as { axe: typeof axe }).axe.run({
+        runOnly: {
+          type: 'tag',
+          values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'],
+        },
+        elementRef: true,
+        resultTypes: ['violations', 'incomplete'],
+      });
+      const overflow = document.documentElement.scrollWidth - innerWidth;
+      return {
+        overflow,
+        outside:
+          overflow > 1
+            ? [...document.querySelectorAll('main *')]
+                .filter(
+                  (el) =>
+                    !el.closest('.music-strip') &&
+                    el.getBoundingClientRect().right > innerWidth + 1,
+                )
+                .slice(0, 5)
+                .map(describe)
+            : [],
+        reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+        incomplete: results.incomplete.map((r) => r.id),
+        violations: results.violations.map((rule) => ({
+          rule: rule.id,
+          impact: rule.impact,
+          count: rule.nodes.length,
+          targets: [
+            ...new Set(
+              rule.nodes.map(
+                (n) =>
+                  describe(n.element?.parentElement) +
+                  ' > ' +
+                  describe(n.element),
+              ),
+            ),
+          ].slice(0, 5),
+        })),
+      };
+    });
+    scans++;
+    if (info.violations.length || info.overflow > 1 || !info.reduced) {
+      failures++;
+      console.error(JSON.stringify({ step, ...info }));
+    }
+    for (const rule of info.incomplete) manual.add(rule);
+  }
+  await page.setViewportSize(original);
+}
+const manual = new Set<string>();
+
+async function coldStarts(browser: Browser) {
+  if (name !== 'chromium') return;
+  const times: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    stage('cold sign-in ' + (i + 1));
+    const page = await screen(browser, 1280, true);
+    try {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Network.enable');
+      await cdp.send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: 50,
+        downloadThroughput: 1250000,
+        uploadThroughput: 1250000,
+      });
+      const start = performance.now();
+      await page.goto(origin, { waitUntil: 'commit' });
+      await page
+        .getByRole('button', { name: 'Sign In', disabled: false, exact: true })
+        .waitFor();
+      await page.getByLabel('Username', { exact: true }).waitFor();
+      times.push(Math.round(performance.now() - start));
+    } finally {
+      await page.context().close();
+    }
+  }
+  times.sort((a, b) => a - b);
+  const p95 = times[Math.ceil(times.length * 0.95) - 1];
+  console.log(
+    JSON.stringify({
+      coldStarts: times.length,
+      p95ms: p95,
+      maxMs: times.at(-1),
+      mbps: 10,
+      latencyMs: 50,
+      artwork: 'unavailable',
+    }),
+  );
+  check(p95 <= 3000, 'sign-in exceeded 3 s at p95');
+}
+
+async function signup(page: Page, username: string) {
+  stage('sign up ' + username);
+  const user = page.getByLabel('Username', { exact: true });
+  const password = page.getByLabel('Password', { exact: true });
+  await user.fill(username);
+  await user.press('Tab');
+  check(
+    await password.evaluate((input) => input === document.activeElement),
+    'Tab to password',
+  );
+  await password.fill(token());
+  await password.press('Enter');
+}
+async function walk(
+  browser: Browser,
+  server: Awaited<ReturnType<typeof beta>>,
+) {
+  const admin = await screen(browser, 1280);
+  const sidebar = admin.locator('aside nav');
+  stage('first sign-in');
+  await admin.goto(origin);
+  await button(admin, 'Create administrator').waitFor();
+  await scan(admin, 'registration');
+  await signup(admin, 'operator');
+  await server.control('down');
+  await activate(admin, 'Test connection');
+  await admin
+    .getByRole('alert')
+    .filter({ hasText: 'Cannot read Lidarr settings' })
+    .waitFor();
+  await server.control('up');
+  await activate(admin, 'Reload setup');
+  await activate(admin, 'Test connection');
+  await button(admin, 'Save Lidarr').waitFor();
+  await scan(admin, 'Lidarr setup');
+  await activate(admin, 'Save Lidarr');
+  await text(admin, 'Lidarr settings saved.');
+  await admin.getByRole('button', { name: /Review$/ }).click();
+  await activate(admin, 'Finish and open People');
+  await activate(admin, 'Create invitation');
+  const code = await admin.locator('.people-code code').innerText();
+  await activate(admin, 'Hide code');
+  await activate(sidebar, 'Notifications');
+  await activate(admin, 'Alert settings');
+  await admin.getByLabel('Hold delay in minutes').fill('0');
+  await activate(admin, 'Save notification settings');
+  await text(admin, 'Notification settings saved.');
+
+  const member = await screen(browser, 390);
+  await member.goto(origin);
+  await activate(member, 'Use an invitation');
+  await member.getByLabel('Invitation code', { exact: true }).fill(code);
+  await signup(member, 'listener');
+  await member.locator('.music-card').first().waitFor();
+  await scan(member, 'Discover');
+  const search = member.getByRole('searchbox');
+  await search.fill('No Matching Album');
+  await search.press('Enter');
+  await text(member, 'No matches');
+  await scan(member, 'empty results', [320]);
+  await search.fill('Winter Sky');
+  await search.press('Enter');
+  const first = member.locator('.music-card.album').filter({ hasText: '2020' });
+  const other = member.locator('.music-card.album').filter({ hasText: '2022' });
+  stage('shelf keyboard');
+  await first.press('ArrowRight');
+  check(
+    await other.evaluate((el) => el === document.activeElement),
+    'right arrow advances focus',
+  );
+  await member.keyboard.press('ArrowLeft');
+  check(
+    await first.evaluate(
+      (el) =>
+        el.matches(':focus-visible') &&
+        getComputedStyle(el).outlineStyle !== 'none',
+    ),
+    'left arrow restores visible focus',
+  );
+  await member.keyboard.press('Enter');
+  const dialog = member.getByRole('dialog', { name: 'Winter Sky' });
+  await button(dialog, 'Request album').waitFor();
+  check(
+    await dialog.evaluate((el) => el.contains(document.activeElement)),
+    'focus moved into dialog',
+  );
+  await scan(member, 'album dialog');
+  stage('Escape restores album focus');
+  await member.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  check(
+    await first.evaluate((el) => el === document.activeElement),
+    'focus returned to album',
+  );
+  await member.keyboard.press('Enter');
+  await activate(dialog, 'Request album');
+  await dialog
+    .getByRole('status')
+    .filter({ hasText: 'Pending review' })
+    .waitFor();
+  await member.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  const mobile = member.locator('nav.mobile');
+  await activate(mobile, 'My Requests');
+  await member
+    .locator('.request-card')
+    .filter({ hasText: 'Pending review' })
+    .waitFor();
+  check(
+    !(await button(member, 'Review queue').count()),
+    'listener cannot review',
+  );
+  await activate(sidebar, 'My Requests');
+  await activate(admin, 'Review queue');
+  await activate(admin, 'Approve');
+  await activate(admin, 'Confirm approval');
+  await text(admin, 'Request approved.');
+  await server.waitForHold();
+  await activate(sidebar, 'Import Assistance');
+  await activate(admin, 'Scan queue');
+  const hold = admin.locator('.hold-card');
+  await text(hold, 'Missing tracks');
+  await text(hold, '5 / 6');
+  await scan(admin, 'deluxe hold');
+  await activate(member, 'Refresh');
+  await text(member.locator('.tracking'), 'Import under review');
+  await scan(member, 'listener hold');
+  stage('restart');
+  await server.control('restart');
+  await admin.reload();
+  await activate(sidebar, 'Import Assistance');
+  await text(hold, 'Missing tracks');
+  await server.control('down');
+  await activate(hold, 'Recheck import');
+  const alert = admin
+    .getByRole('alert')
+    .filter({ hasText: 'Previous progress was retained' });
+  await alert.waitFor();
+  await scan(admin, 'outage', [320, 1280]);
+  await server.control('up');
+  await activate(alert, 'Refresh');
+  await server.control('correct');
+  await activate(hold, 'Recheck import');
+  await text(hold, 'Ready for review');
+  await server.control('partial');
+  await activate(hold, 'Recheck import');
+  await text(hold, '5 / 6');
+  await server.control('verify');
+  await activate(hold, 'Recheck import');
+  await text(hold, 'Verified import');
+  await text(hold, '6 / 6');
+  await activate(member, 'Refresh');
+  await text(member.locator('.tracking'), 'Finished');
+  await text(member.locator('.tracking'), 'In Lidarr · 6 of 6 tracks');
+  await scan(member, 'verified request');
+  await activate(mobile, 'Notifications');
+  await text(member, 'Verified import');
+  const result = await server.control('status');
+  check(
+    result.searches === 1 && result.monitors === 1 && result.attempts === 2,
+    'single scoped submission',
+  );
+}
+
+async function main() {
+  const browser = await engine.launch({ headless: true });
+  try {
+    console.log(
+      JSON.stringify({
+        engine: name,
+        version: browser.version(),
+        axe: axe.version,
+      }),
+    );
+    stage('start fixture');
+    const server = await beta(true);
+    try {
+      await walk(browser, server);
+      await coldStarts(browser);
+      check(!pageErrors, 'uncaught browser errors');
+      check(!external, 'unexpected external request');
+    } finally {
+      await server.stop();
+    }
+  } finally {
+    await browser.close();
+  }
+}
+try {
+  await main();
+} catch (error) {
+  failures++;
+  const line =
+    error instanceof Error
+      ? error.stack?.match(/beta-browser\.mts:\d+:\d+/)?.[0]
+      : undefined;
+  console.error(
+    JSON.stringify({
+      step,
+      line,
+      reason:
+        error instanceof Error && error.name === 'TimeoutError'
+          ? 'timeout'
+          : 'execution failed',
+      responses: diagnostics.slice(-8),
+    }),
+  );
+}
+console.log(
+  JSON.stringify({
+    scans,
+    manual: [...manual],
+    pageErrors,
+    external,
+    failures,
+  }),
+);
+if (failures) process.exitCode = 1;

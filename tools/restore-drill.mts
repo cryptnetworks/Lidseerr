@@ -1,6 +1,7 @@
 // This command accepts no input or production paths. The rollback runner also
 // imports the common fixture into a prior image, so v8-only modules load lazily.
 import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
 import { backup, DatabaseSync } from 'node:sqlite';
 import {
   constants,
@@ -11,6 +12,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -262,15 +264,15 @@ async function privateSettings(db: DatabaseSync, dir: string) {
   return { lidarr, channel, push };
 }
 
-async function cleanRestore(root: string) {
-  const { loadManaged, loadPrivate } =
-    await import('../server/connection-store.mts');
-  const original = join(root, 'original'),
-    clean = join(root, 'clean');
-  const snapshot = join(root, 'snapshot.sqlite'),
-    privateCopy = join(root, 'keys');
-  const restored = join(clean, file);
-  for (const dir of [original, clean]) mkdirSync(dir, { mode: 0o700 });
+export async function prepareSnapshot(
+  root: string,
+  archive: string,
+  vault: string,
+) {
+  const original = join(root, 'original');
+  const snapshot = join(archive, 'current.sqlite');
+  mkdirSync(original, { mode: 0o700 });
+  mkdirSync(vault, { mode: 0o700 });
   const source = new DatabaseSync(join(original, file));
   let listenerPassword: string,
     credentials: Awaited<ReturnType<typeof privateSettings>>;
@@ -281,7 +283,7 @@ async function cleanRestore(root: string) {
     verify(source, 8);
     // All writers are stopped. SQLite's backup API includes committed WAL pages.
     await backup(source, snapshot);
-    cpSync(join(original, keys), privateCopy, {
+    cpSync(join(original, keys), join(vault, keys), {
       recursive: true,
       errorOnExist: true,
       force: false,
@@ -294,6 +296,35 @@ async function cleanRestore(root: string) {
   for (const secret of Object.values(credentials))
     assert(!bytes.includes(secret));
   assert(!bytes.includes(JSON.parse(credentials.channel).accessToken));
+  // Test-only fingerprints travel with the private files, outside SQLite.
+  writeFileSync(
+    join(vault, 'checks.json'),
+    JSON.stringify({
+      snapshot: hash('sha256', bytes),
+      lidarr: digest(credentials.lidarr),
+      channel: digest(credentials.channel),
+      push: digest(credentials.push),
+    }),
+    { flag: 'wx', mode: 0o600 },
+  );
+  return listenerPassword;
+}
+
+export async function cleanRestore(
+  root: string,
+  archive: string,
+  vault: string,
+  listenerPassword?: string,
+) {
+  const { loadManaged, loadPrivate } =
+    await import('../server/connection-store.mts');
+  const clean = join(root, 'clean');
+  const snapshot = join(archive, 'current.sqlite');
+  const restored = join(clean, file);
+  mkdirSync(clean, { mode: 0o700 });
+  const expected = JSON.parse(readFileSync(join(vault, 'checks.json'), 'utf8'));
+  const bytes = readFileSync(snapshot);
+  assert(hash('sha256', bytes) === expected.snapshot);
   copyFileSync(snapshot, restored, constants.COPYFILE_EXCL);
   const probe = new DatabaseSync(restored);
   try {
@@ -305,7 +336,7 @@ async function cleanRestore(root: string) {
   } finally {
     probe.close();
   }
-  cpSync(privateCopy, join(clean, keys), {
+  cpSync(join(vault, keys), join(clean, keys), {
     recursive: true,
     errorOnExist: true,
     force: false,
@@ -315,7 +346,7 @@ async function cleanRestore(root: string) {
   const db = new DatabaseSync(restored);
   try {
     migrate(db);
-    assert(loadManaged(db, clean, 'Lidarr')?.key === credentials.lidarr);
+    assert(digest(loadManaged(db, clean, 'Lidarr')!.key) === expected.lidarr);
     const channel = db
       .prepare(
         "SELECT credential FROM channels WHERE provider='Pushbullet' AND enabled=0",
@@ -327,15 +358,18 @@ async function cleanRestore(root: string) {
       )
       .get();
     assert(
-      loadPrivate(clean, 'channel:Pushbullet', String(channel?.credential)) ===
-        credentials.channel,
+      digest(
+        loadPrivate(clean, 'channel:Pushbullet', String(channel?.credential)),
+      ) === expected.channel,
     );
     assert(
-      loadPrivate(
-        clean,
-        'push:subscription:1',
-        String(subscription?.credential),
-      ) === credentials.push,
+      digest(
+        loadPrivate(
+          clean,
+          'push:subscription:1',
+          String(subscription?.credential),
+        ),
+      ) === expected.push,
     );
     assert(
       db
@@ -395,7 +429,9 @@ if (import.meta.main) {
     let submissions: number;
     try {
       phase = 'restore';
-      submissions = await cleanRestore(root);
+      const vault = join(root, 'vault');
+      const listener = await prepareSnapshot(root, root, vault);
+      submissions = await cleanRestore(root, root, vault, listener);
       phase = 'upgrade';
       await localUpgrade(root);
     } finally {

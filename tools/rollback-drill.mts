@@ -28,16 +28,41 @@ function run() {
   assert.notEqual(prior, candidate);
   const arch = platform === 'linux/amd64' ? 'x64' : 'arm64';
   const nonce = randomBytes(16).toString('hex');
-  // Ask Docker to allocate a fresh anonymous name. Never accept an existing volume.
-  const volume = docker(
-    'volume',
-    'create',
-    '--label',
-    'lidseerr.disposable=rollback',
-  );
-  assert(/^[a-f0-9]{64}$/.test(volume));
+  const volumes: string[] = [];
+  function allocate() {
+    const id = docker(
+      'volume',
+      'create',
+      '--label',
+      'lidseerr.disposable=rollback',
+    );
+    assert(/^[a-f0-9]{64}$/.test(id));
+    volumes.push(id);
+    return id;
+  }
   try {
-    for (const phase of ['seed', 'fail', 'rollback', 'upgrade']) {
+    const database = allocate(),
+      vault = allocate();
+    for (const phase of [
+      'seed',
+      'fail',
+      'rollback',
+      'upgrade',
+      'backup',
+      'restore',
+    ]) {
+      const mount = (volume: string, destination: string) => [
+        '--mount',
+        'type=volume,src=' +
+          volume +
+          ',dst=' +
+          destination +
+          (phase === 'seed' || phase === 'backup' ? '' : ',readonly'),
+      ];
+      const storage =
+        phase === 'backup' || phase === 'restore'
+          ? [...mount(database, '/archive'), ...mount(vault, '/data')]
+          : mount(database, '/data');
       at = phase;
       const image =
         phase === 'seed' || phase === 'rollback' ? prior : candidate;
@@ -69,11 +94,7 @@ function run() {
         '--memory=1g',
         '--tmpfs',
         '/tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=65532,gid=65532',
-        '--mount',
-        'type=volume,src=' +
-          volume +
-          ',dst=/data' +
-          (phase === 'seed' ? '' : ',readonly'),
+        ...storage,
         ...scripts,
         '--entrypoint=node',
         image,
@@ -84,7 +105,7 @@ function run() {
       assert.deepEqual(JSON.parse(result), { phase, arch, ok: true });
     }
   } finally {
-    docker('volume', 'rm', volume);
+    if (volumes.length) docker('volume', 'rm', ...volumes);
   }
   console.log(
     JSON.stringify({

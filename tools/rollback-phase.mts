@@ -15,13 +15,30 @@ import { join } from 'node:path';
 import { migrate, token } from '../server/database.mts';
 import { recoverAdministrator } from '../server/recover.mts';
 import { application } from '../server/server.mts';
-import { failedUpgrade, resume, seed, verify } from './restore-drill.mts';
+import {
+  cleanRestore,
+  prepareSnapshot,
+  failedUpgrade,
+  resume,
+  seed,
+  verify,
+} from './restore-drill.mts';
 
-export async function rollbackPhase(phase: string, archive: string) {
+export async function rollbackPhase(
+  phase: string,
+  archive: string,
+  vault?: string,
+) {
   const work = mkdtempSync(join(tmpdir(), 'lidseerr-phase-'));
   const local = join(work, 'lidseerr.sqlite');
   const snapshot = join(archive, 'before.sqlite');
   try {
+    if (phase === 'backup' || phase === 'restore') {
+      assert(vault);
+      if (phase === 'backup') await prepareSnapshot(work, archive, vault);
+      else assert.equal(await cleanRestore(work, archive, vault), 0);
+      return;
+    }
     assert(['seed', 'fail', 'rollback', 'upgrade'].includes(phase));
     if (phase === 'seed') mkdirSync(archive, { mode: 0o700 });
     else copyFileSync(snapshot, local, constants.COPYFILE_EXCL);
@@ -79,7 +96,10 @@ if (import.meta.main) {
       lstatSync('/data').isDirectory() && !existsSync('/data/lidseerr.sqlite'),
     );
     assert(/^[0-9a-f]{32}$/.test(nonce));
-    await rollbackPhase(phase, join('/data', nonce));
+    const data = join('/data', nonce);
+    if (phase === 'backup' || phase === 'restore')
+      await rollbackPhase(phase, join('/archive', nonce), data);
+    else await rollbackPhase(phase, data);
     console.log(JSON.stringify({ phase, arch: process.arch, ok: true }));
   } catch {
     console.error('The isolated rollback phase failed.');

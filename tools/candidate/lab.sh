@@ -14,10 +14,17 @@ id=$(docker create --network none lidseerr:smoke)
 trap 'docker rm "$id" >/dev/null' EXIT
 docker cp "$id:/app" "$lab/app"
 cp probes/lidarr/{lab.py,editions.py,delivery.mts,probe.mts} "$lab/app/probes/lidarr/"
+dashboard=0
+if [[ "$ARCH" = amd64 ]]; then
+  cp probes/lidarr/dashboard.mts "$lab/app/probes/lidarr/"
+  mkdir "$lab/node_modules"
+  ln -s "$PWD/node_modules/playwright" "$lab/node_modules/playwright"
+  dashboard=1
+fi
 cd "$lab/app"
 # Enable only loopback inside a new network namespace. Drop privileges before running any fixture.
 sudo unshare --net -- /bin/sh -ec '
   ip link set lo up
   exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
-    env -i PATH="$3" HOME="$4" python3 probes/lidarr/editions.py --delivery "$4/Lidarr/Lidarr"
-' sh "$(id -u)" "$(id -g)" "$PATH" "$lab" | tee "$RUNNER_TEMP/candidate/recovery.txt"
+    env -i PATH="$3" HOME="$4" PLAYWRIGHT_BROWSERS_PATH="$5" LIDSEERR_BETA_BROWSER="$6" python3 probes/lidarr/editions.py --delivery "$4/Lidarr/Lidarr"
+' sh "$(id -u)" "$(id -g)" "$PATH" "$lab" "$RUNNER_TEMP/browsers" "$dashboard" | tee "$RUNNER_TEMP/candidate/recovery.txt"

@@ -219,6 +219,13 @@ async function verify() {
 
 try {
   await verify();
+  if (process.env.LIDSEERR_BETA_BROWSER === '1' && !start) {
+    // The delivery application has no writer. The browser only observes
+    // the result of the existing offline watch-folder and recovery checks.
+    const { dashboard } = await import('./dashboard.mts');
+    await app.listen({ host: '127.0.0.1', port: 5056 });
+    await dashboard(stage, origin, input.passwords);
+  }
   console.log('Lidseerr verified', stage);
 } finally {
   await app.close();

@@ -66,3 +66,15 @@ test('restore CLI rejects paths and reports storage errors without leaking them'
     });
   }
 });
+
+test('a key archive from a different snapshot is refused before recovery', async (t) => {
+  const { prepareSnapshot, cleanRestore } = await import('./restore-drill.mts');
+  const a = fixture(t).root,
+    b = fixture(t).root;
+  await prepareSnapshot(a, a, join(a, 'vault'));
+  await prepareSnapshot(b, b, join(b, 'vault'));
+  await assert.rejects(cleanRestore(a, a, join(b, 'vault')), {
+    code: 'ERR_ASSERTION',
+  });
+  assert.deepEqual(readdirSync(join(a, 'clean')), []);
+});

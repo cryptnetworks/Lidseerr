@@ -99,12 +99,17 @@ def delivery_checks(root, get, download_id):
                 tracks=sorted(t["id"] for t in get("track", albumReleaseId=2)),
                 passwords={name: secrets.token_urlsafe(32) for name in ("operator", "listener", "reviewer")})
     script = Path(__file__).resolve().with_name("delivery.mts")
+    env = {"HOME": str(app), "LIDSEERR_DATA": str(app),
+           "TMPDIR": str(app), "PATH": os.environ["PATH"]}
+    if os.environ.get("LIDSEERR_BETA_BROWSER") == "1":
+        env["LIDSEERR_BETA_BROWSER"] = "1"
+        if "PLAYWRIGHT_BROWSERS_PATH" in os.environ:
+            env["PLAYWRIGHT_BROWSERS_PATH"] = os.environ["PLAYWRIGHT_BROWSERS_PATH"]
 
     def check(stage):
         subprocess.run(["node", str(script)], check=True, text=True, timeout=60,
                        cwd=app, input=json.dumps(dict(data, stage=stage)),
-                       env={"HOME": str(app), "LIDSEERR_DATA": str(app),
-                            "TMPDIR": str(app), "PATH": os.environ["PATH"]})
+                       env=env)
 
     return check
 
