@@ -2,25 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { application } from './server.mts';
-import { migrate, digest, token } from './database.mts';
+import { migrate, digest } from './database.mts';
 
 const origin = 'http://127.0.0.1:5056';
 const password = 'synthetic-test-only-password';
 const admin = { username: 'operator', password };
-async function lab(t: test.TestContext, secure = false) {
+async function lab(t: test.TestContext, base = origin) {
   const db = new DatabaseSync(':memory:');
-  const code = token();
-  migrate(db, code);
-  const base = secure ? 'https://library.example' : origin;
-  const app = await application(db, base, {
-    base: 'http://127.0.0.1:8686/',
-    read: async () => ({ records: [], totalRecords: 0 }),
-  });
+  migrate(db, true);
+  const start = () =>
+    application(db, base, {
+      base: 'http://127.0.0.1:8686/',
+      read: async () => ({ records: [], totalRecords: 0 }),
+    });
+  let app = await start();
+  async function restart(next = base) {
+    await app.close();
+    migrate(db);
+    base = next;
+    app = await start();
+  }
   t.after(async () => {
     await app.close();
     db.close();
   });
-  function client() {
+  function client(remoteAddress = '127.0.0.1') {
     let cookie = '',
       csrf = '';
     const call = (
@@ -29,6 +35,7 @@ async function lab(t: test.TestContext, secure = false) {
       extra: Record<string, string> = {},
     ) =>
       app.inject({
+        remoteAddress,
         url: '/api/v1/' + path,
         method: payload ? 'POST' : 'GET',
         headers: {
@@ -51,27 +58,56 @@ async function lab(t: test.TestContext, secure = false) {
     return { call, enter };
   }
   const operator = client();
-  return { db, code, client, operator, app };
+  return {
+    db,
+    client,
+    operator,
+    restart,
+    get app() {
+      return app;
+    },
+  };
 }
-test('bootstrap expires, races safely and stays locked after reopening', async (t) => {
-  const { db, code, operator } = await lab(t);
-  const first = { ...admin, code };
-  const invalid = await operator.call('signup', { ...admin, code: 'wrong' });
-  assert.equal(invalid.statusCode, 400);
+test('direct local first claim rejects setup codes and admits one administrator across races and restart', async (t) => {
+  const { db, operator, restart } = await lab(t);
+  assert.deepEqual((await operator.call('session')).json(), { setup: true });
+  assert.equal(db.prepare('SELECT 1 FROM invitations').get(), undefined);
+  for (const code of ['', 'wrong']) {
+    assert.equal(
+      (await operator.call('signup', { ...admin, code })).statusCode,
+      400,
+    );
+  }
+  assert.equal(
+    (await operator.call('signup', { ...admin, role: 'admin' })).statusCode,
+    400,
+  );
+  assert.equal(db.prepare('SELECT 1 FROM users').get(), undefined);
   const results = await Promise.all([
-    operator.call('signup', first),
-    operator.call('signup', { ...first, username: 'second' }),
+    operator.call('signup', admin),
+    operator.call('signup', { ...admin, username: 'second' }),
   ]);
   assert.deepEqual(results.map((x) => x.statusCode).sort(), [200, 400]);
-  migrate(db, 'reopen');
+  assert.equal(results.filter((r) => r.headers['set-cookie']).length, 1);
+  await restart();
+  assert.deepEqual((await operator.call('session')).json(), { setup: false });
+  const other = { ...admin, username: 'another' };
+  assert.equal((await operator.call('signup', other)).statusCode, 400);
+  assert.equal(
+    (await operator.call('signup', { ...other, code: 'wrong' })).statusCode,
+    400,
+  );
   assert.equal(db.prepare('SELECT role FROM users').all().length, 1);
   assert.equal(db.prepare('SELECT role FROM users').get()?.role, 'admin');
-  assert.equal((await operator.call('signup', first)).statusCode, 400);
   assert.equal(db.prepare('SELECT * FROM invitations').all().length, 0);
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM events WHERE action='join'").get()?.n,
+    1,
+  );
 });
 test('background reads require valid sessions without extending the idle window', async (t) => {
-  const { db, operator, code } = await lab(t);
-  await operator.enter('signup', { ...admin, code });
+  const { db, operator } = await lab(t);
+  await operator.enter('signup', admin);
   const prior = Date.now() - 60000;
   db.prepare('UPDATE sessions SET active=?').run(prior);
   const headers = { 'x-lidseerr-poll': '1' };
@@ -93,17 +129,83 @@ test('background reads require valid sessions without extending the idle window'
     401,
   );
 });
-test('expired bootstrap is rejected', async (t) => {
-  const { db, code, operator } = await lab(t);
-  db.exec('UPDATE invitations SET expires=0');
+test('first claim rejects remote peers, proxy headers and mismatched origins without consuming setup', async (t) => {
+  const { db, client, operator } = await lab(t);
+  const blocked = { setup: false, localSetupRequired: true };
+  for (const address of [
+    '192.0.2.13',
+    '127.0.0.2',
+    '::1',
+    '::ffff:127.0.0.1',
+  ]) {
+    const remote = client(address);
+    assert.deepEqual((await remote.call('session')).json(), blocked, address);
+    assert.equal((await remote.call('signup', admin)).statusCode, 403, address);
+  }
+  for (const [key, value] of [
+    ['Forwarded', 'for=127.0.0.1'],
+    ['X-Forwarded-For', '127.0.0.1'],
+    ['X-Forwarded-Proto', 'http'],
+    ['X-Forwarded-Host', '127.0.0.1:5056'],
+    ['X-Forwarded-Anything', ''],
+    ['X-Real-IP', '127.0.0.1'],
+  ]) {
+    const headers = { [key]: value };
+    assert.deepEqual(
+      (await operator.call('session', undefined, headers)).json(),
+      blocked,
+      key,
+    );
+    assert.equal(
+      (await operator.call('signup', admin, headers)).statusCode,
+      403,
+      key,
+    );
+  }
   assert.equal(
-    (await operator.call('signup', { ...admin, code })).statusCode,
-    400,
+    (await operator.call('signup', admin, { origin: 'https://other.example' }))
+      .statusCode,
+    403,
   );
+  assert.equal(
+    (await operator.call('signup', admin, { host: 'localhost:5056' }))
+      .statusCode,
+    403,
+  );
+  assert.equal(db.prepare('SELECT 1 FROM users').get(), undefined);
+  assert.equal(db.prepare('SELECT 1 FROM sessions').get(), undefined);
+  assert.equal((await operator.enter('signup', admin)).me.user.role, 'admin');
 });
+
+test('HTTPS requires a local first claim but still permits invited listeners after setup', async (t) => {
+  const secure = 'https://library.example';
+  const { operator, client, restart } = await lab(t, secure);
+  assert.deepEqual((await operator.call('session')).json(), {
+    setup: false,
+    localSetupRequired: true,
+  });
+  assert.equal((await operator.call('signup', admin)).statusCode, 403);
+  await restart(origin);
+  await client().enter('signup', admin);
+  await restart(secure);
+  await operator.enter('login', admin);
+  const invitation = (await operator.call('invite', {})).json().code;
+  const guest = client('192.0.2.14');
+  const { me } = await guest.enter('signup', {
+    ...admin,
+    username: 'listener',
+    code: invitation,
+  });
+  assert.equal(me.user.role, 'listener');
+});
+
 test('server checks origin, host, CSRF, secure cookie flags and session revocation', async (t) => {
-  const { db, operator, code } = await lab(t, true);
-  const { res, cookie } = await operator.enter('signup', { ...admin, code });
+  const { db, operator, restart, client } = await lab(t);
+  const local = client();
+  await local.enter('signup', admin);
+  assert.equal((await local.call('logout', {})).statusCode, 200);
+  await restart('https://library.example');
+  const { res, cookie } = await operator.enter('login', admin);
   assert.match(
     String(res.headers['set-cookie']),
     /__Host-lidseerr=.*HttpOnly.*Secure.*SameSite=Lax/i,
@@ -133,10 +235,10 @@ test('server checks origin, host, CSRF, secure cookie flags and session revocati
   assert.equal((await operator.call('holds')).statusCode, 401);
 });
 test('invite redemption, moderator visibility, role revocation and last administrator', async (t) => {
-  const { operator, code, client, db } = await lab(t);
+  const { operator, client, db } = await lab(t);
   const guest = client();
   assert.equal((await guest.call('holds')).statusCode, 401);
-  await operator.enter('signup', { ...admin, code });
+  await operator.enter('signup', admin);
   const invitation = (await operator.call('invite', {})).json().code;
   const credentials = { username: 'listener', password };
   const join = { ...credentials, code: invitation };
@@ -178,8 +280,8 @@ test('invite redemption, moderator visibility, role revocation and last administ
   );
 });
 test('expired, revoked and simultaneously redeemed invitations', async (t) => {
-  const { db, code, operator } = await lab(t);
-  await operator.enter('signup', { ...admin, code });
+  const { db, operator } = await lab(t);
+  await operator.enter('signup', admin);
   for (const action of ['expire', 'revoke', 'race']) {
     const invite = (await operator.call('invite', {})).json().code;
     const id = String(db.prepare('SELECT id FROM invitations').get()?.id);
@@ -198,8 +300,8 @@ test('expired, revoked and simultaneously redeemed invitations', async (t) => {
   }
 });
 test('password changes invalidate other sessions and rotate current session', async (t) => {
-  const { operator, code, client } = await lab(t);
-  const first = await operator.enter('signup', { ...admin, code });
+  const { operator, client } = await lab(t);
+  const first = await operator.enter('signup', admin);
   const other = client();
   await other.enter('login', admin);
   const rotated = await operator.enter('password', {
@@ -234,11 +336,8 @@ test('case-insensitive account throttling holds across addresses and passwords',
 });
 
 test('session polling and invalid CSRF do not extend idle time, and stale admin actions require reauthentication', async (t) => {
-  const { operator, db, code } = await lab(t);
-  const { me, csrf, cookie } = await operator.enter('signup', {
-    ...admin,
-    code,
-  });
+  const { operator, db } = await lab(t);
+  const { me, csrf, cookie } = await operator.enter('signup', admin);
   assert.equal(me.setupPending, true);
   db.exec('UPDATE settings SET setupComplete=1');
   const last = Date.now() - 60000;
@@ -262,8 +361,8 @@ test('session polling and invalid CSRF do not extend idle time, and stale admin 
 });
 
 test('listener onboarding returns no setup state and cannot change another account', async (t) => {
-  const { operator, client, db, code } = await lab(t);
-  const first = await operator.enter('signup', { ...admin, code });
+  const { operator, client, db } = await lab(t);
+  const first = await operator.enter('signup', admin);
   const invite = (await operator.call('invite', {})).json().code;
   const guest = client();
   const details = { username: 'listener', password: password + '-member' };
@@ -293,7 +392,7 @@ test('listener onboarding returns no setup state and cannot change another accou
   await operator.enter('login', admin);
   const audit = JSON.stringify(db.prepare('SELECT * FROM events').all());
   assert.ok(
-    [code, invite, password, first.csrf, first.cookie.split('=')[1]].every(
+    [invite, password, first.csrf, first.cookie.split('=')[1]].every(
       (secret) => !audit.includes(secret),
     ),
   );

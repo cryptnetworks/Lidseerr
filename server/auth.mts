@@ -1,7 +1,7 @@
 import { argon2, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { digest, initialized, token, transaction } from './database.mts';
+import { digest, firstAdminPending, token, transaction } from './database.mts';
 
 import { editMember, listMembers, weeklyLimit } from './member-policy.mts';
 import type { Role } from '../shared/contracts.mts';
@@ -159,6 +159,19 @@ export function accounts(
     reply.setCookie(name, raw, { ...options, maxAge: life / 1000 });
     return { ok: true };
   }
+  // application() restricts HTTP to the exact configured IPv4 loopback
+  // origin and checks Host and Origin before any account mutation.
+  function directLocal(req: FastifyRequest) {
+    return (
+      !secure &&
+      req.raw.socket.remoteAddress === '127.0.0.1' &&
+      !Object.keys(req.headers).some((header) =>
+        /^(?:forwarded$|x-forwarded(?:-|$)|x-real-ip$|via$|cf-connecting-ip$|true-client-ip$)/.test(
+          header,
+        ),
+      )
+    );
+  }
   app.get('/api/v1/session', async (req) => {
     const user = session(req);
     return user
@@ -174,14 +187,20 @@ export function accounts(
               }
             : {}),
         }
-      : { setup: !initialized(db) };
+      : firstAdminPending(db)
+        ? directLocal(req)
+          ? { setup: true }
+          : { setup: false, localSetupRequired: true }
+        : { setup: false };
   });
   app.post('/api/v1/signup', authLimit, async (req, reply) => {
+    const firstAdmin = firstAdminPending(db);
+    if (firstAdmin && !directLocal(req)) deny();
     const { code, username, password } = body(
       req,
-      'code',
       'username',
       'password',
+      ...(firstAdmin ? [] : ['code']),
     );
     if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(username))
       throw new ApiError(
@@ -189,24 +208,39 @@ export function accounts(
         'Use 3–40 letters, digits, dots, dashes or underscores.',
       );
     validate(password);
-    const hash = digest(code.trim());
+    const hash = firstAdmin ? null : digest(code.trim());
     const invalid = () => new ApiError(400, 'Invalid or expired code.');
     if (
+      !firstAdmin &&
       !db
-        .prepare('SELECT 1 FROM invitations WHERE hash=? AND expires>?')
+        .prepare(
+          'SELECT 1 FROM invitations WHERE issuer IS NOT NULL AND hash=? AND expires>?',
+        )
         .get(hash, Date.now())
     )
       throw invalid();
     const stored = await derive(password);
     return transaction(db, () => {
-      const invite = db
-        .prepare(
-          'DELETE FROM invitations WHERE hash=? AND expires>? RETURNING issuer',
-        )
-        .get(hash, Date.now());
-      if (!invite) throw invalid();
-      const firstAdmin = invite.issuer === null;
-      if (firstAdmin !== !initialized(db)) throw invalid();
+      if (firstAdmin) {
+        const claimed = db
+          .prepare(
+            `UPDATE settings SET adminPending=0 WHERE id=1 AND adminPending=1
+          AND NOT EXISTS (SELECT 1 FROM users)`,
+          )
+          .run();
+        if (!claimed.changes)
+          throw new ApiError(
+            400,
+            'Setup is already complete. Reload to sign in.',
+          );
+      } else if (
+        !db
+          .prepare(
+            'DELETE FROM invitations WHERE issuer IS NOT NULL AND hash=? AND expires>?',
+          )
+          .run(hash, Date.now()).changes
+      )
+        throw invalid();
       if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username))
         throw new ApiError(409, 'Username already taken.');
       const result = db

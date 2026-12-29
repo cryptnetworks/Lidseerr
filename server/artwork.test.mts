@@ -8,7 +8,7 @@ import {
   randomArtwork,
   fanartIds,
 } from './artwork.mts';
-import { migrate, token } from './database.mts';
+import { migrate } from './database.mts';
 
 test('public artwork requires explicit, bounded Lidarr selections', () => {
   assert.deepEqual(artworkSources(''), []);
@@ -42,7 +42,7 @@ for (const enabled of [false, true])
     'public image routes only return cached selections, enabled=' + enabled,
     async (t) => {
       const db = new DatabaseSync(':memory:');
-      migrate(db, token());
+      migrate(db, true);
       const calls: string[] = [];
       const jpeg = Buffer.from([255, 216, 255, 217]);
       const app = await application(
@@ -167,7 +167,7 @@ test('random artwork retries unavailable catalogs, skips failed and duplicate im
 
 test('random mode serves opaque cached URLs and never accepts client-selected artist IDs', async (t) => {
   const db = new DatabaseSync(':memory:');
-  migrate(db, token());
+  migrate(db, true);
   const calls: string[] = [];
   const jpeg = Buffer.from([255, 216, 255, 217]);
   const app = await application(

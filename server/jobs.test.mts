@@ -4,13 +4,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { digest, migrate, token, transaction } from './database.mts';
+import { digest, migrate, transaction } from './database.mts';
 import { claim, enqueue, runOne } from './jobs.mts';
 import { application } from './server.mts';
 
 function fixture(path = ':memory:') {
   const db = new DatabaseSync(path);
-  migrate(db, token());
+  migrate(db, true);
   db.exec(`
     INSERT INTO users VALUES(1,'operator','hash','admin',1),(2,'listener','hash','listener',1);
     DELETE FROM invitations;

@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { application, connection } from './server.mts';
 import { runtimeIntegrations } from './credentials.mts';
-import { digest, migrate, token } from './database.mts';
+import { digest, migrate } from './database.mts';
 import type { HealthStatus, Source } from '../shared/contracts.mts';
 
 const host = '127.0.0.1:5056',
@@ -18,7 +18,7 @@ const old = 'privateOldKey',
   next = 'privateNewKey';
 async function fixture(t: TestContext, source: Source = 'Lidarr') {
   const db = new DatabaseSync(':memory:');
-  migrate(db, token());
+  migrate(db, true);
   const dir = mkdtempSync(join(tmpdir(), 'lidseerr-slot-'));
   const a = join(dir, 'a'),
     b = join(dir, 'b');

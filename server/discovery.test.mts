@@ -13,8 +13,7 @@ const host = '127.0.0.1:5056',
   origin = 'http://' + host;
 async function fixture(t: test.TestContext, read: Read = previewRead) {
   const db = new DatabaseSync(':memory:');
-  const code = token();
-  migrate(db, code);
+  migrate(db, true);
   const app = await application(db, origin, {
     base: 'http://127.0.0.1:8686/',
     read,
@@ -40,7 +39,6 @@ async function fixture(t: test.TestContext, read: Read = previewRead) {
     });
   assert.equal((await post('album', {})).statusCode, 401);
   const signup = await post('signup', {
-    code,
     username: 'listener',
     password: token(),
   });

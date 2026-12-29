@@ -11,15 +11,14 @@ import type { Music } from '../../shared/contracts.mts';
 const input = JSON.parse(readFileSync(0, 'utf8'));
 assert.ok(Number.isInteger(input.port) && input.port > 0 && input.port < 65536);
 const base = 'http://127.0.0.1:' + input.port + '/';
-const db = new DatabaseSync(':memory:'),
-  code = token();
-migrate(db, code);
+const db = new DatabaseSync(':memory:');
+migrate(db, true);
 const host = '127.0.0.1:5056',
   origin = 'http://' + host;
 const read = connection(base, input.key);
 const write = submissionWriter(base, input.key, false, base);
 const app = await application(db, origin, { base, read, write });
-async function member(username: string, code: string) {
+async function member(username: string, code?: string) {
   let cookie = '',
     csrf = '';
   const call = async (path: string, payload?: object, expected = 200) => {
@@ -34,12 +33,16 @@ async function member(username: string, code: string) {
       cookie = String(response.headers['set-cookie']).split(';')[0];
     return response.json();
   };
-  await call('signup', { username, code, password: token() });
+  await call('signup', {
+    username,
+    ...(code ? { code } : {}),
+    password: token(),
+  });
   csrf = (await call('session')).csrf;
   return call;
 }
 try {
-  const admin = await member('operator', code);
+  const admin = await member('operator');
   const user = await member('listener', (await admin('invite', {})).code);
   const source = 'Lidarr';
   const test = await admin('setup/check', { source });

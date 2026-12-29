@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { migrate, token } from './database.mts';
+import { migrate } from './database.mts';
 import { claim, enqueue } from './jobs.mts';
 import { submissionWriter, submitNext } from './submission-worker.mts';
 
@@ -19,7 +19,7 @@ const config = () => ({
 });
 function fixture(file = ':memory:') {
   const db = new DatabaseSync(file);
-  migrate(db, token());
+  migrate(db, true);
   db.exec(`
     INSERT INTO users VALUES(1,'operator','hash','admin',1),(2,'listener','hash','listener',1);
     DELETE FROM invitations;

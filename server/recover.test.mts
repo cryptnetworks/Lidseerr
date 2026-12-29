@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { acquireLock } from './lock.mts';
 import { recoverAdministrator } from './recover.mts';
-import { migrate, token } from './database.mts';
+import { migrate } from './database.mts';
 import { application } from './server.mts';
 
 const replacement = 'synthetic-offline-only-password';
@@ -17,7 +17,7 @@ function fixture(t: test.TestContext) {
   const path = join(dir, 'lidseerr.sqlite');
   writeFileSync(path, '', { mode: 0o600 });
   const db = new DatabaseSync(path);
-  migrate(db, token());
+  migrate(db, true);
   db.exec(`
     DELETE FROM invitations;
     INSERT INTO users VALUES(1,'operator','old','admin',1),(2,'listener','unchanged','listener',1),(3,'inactive','unchanged','admin',0);

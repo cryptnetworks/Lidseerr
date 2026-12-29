@@ -55,7 +55,7 @@ function setup() {
     return data[route];
   };
   const db = new DatabaseSync(':memory:');
-  migrate(db, 'test');
+  migrate(db, true);
   return { db, data, read, service: assistance(db, read, base, 'test-admin') };
 }
 test('scan deduplicates and redacts diagnostic data in storage and response', async () => {

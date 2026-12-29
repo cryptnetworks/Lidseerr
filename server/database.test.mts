@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { digest, migrate } from './database.mts';
+import { firstAdminPending, migrate } from './database.mts';
 
 test('initialize from standalone data, preserve source and never overwrite a shared database', (t) => {
   const temp = mkdtempSync(join(tmpdir(), 'lidseerr-db-'));
@@ -22,13 +22,11 @@ test('initialize from standalone data, preserve source and never overwrite a sha
       env: { ...process.env, LIDSEERR_DATA: temp },
     });
   assert.equal(run(source).status, 0);
-  const code = readFileSync(join(temp, 'setup-code'), 'utf8').trim();
+  assert.equal(existsSync(join(temp, 'setup-code')), false);
   assert.equal(run(source).status, 1);
   const db = new DatabaseSync(join(temp, 'lidseerr.sqlite'));
-  assert.equal(
-    db.prepare('SELECT hash FROM invitations').get()?.hash,
-    digest(code),
-  );
+  assert.equal(firstAdminPending(db), true);
+  assert.equal(db.prepare('SELECT 1 FROM invitations').get(), undefined);
   assert.equal(db.prepare('SELECT key FROM holds').get()?.key, 'one');
   assert.equal(
     db.prepare('SELECT actor FROM events').get()?.actor,
@@ -38,13 +36,13 @@ test('initialize from standalone data, preserve source and never overwrite a sha
   const unchanged = new DatabaseSync(source, { readOnly: true });
   assert.equal(unchanged.prepare('PRAGMA user_version').get()?.user_version, 0);
   unchanged.close();
-  assert.equal(run('--renew').status, 0);
-  assert.notEqual(readFileSync(join(temp, 'setup-code'), 'utf8').trim(), code);
+  assert.equal(run('--renew').status, 1);
+  assert.equal(existsSync(join(temp, 'setup-code')), false);
 });
 test('transaction rollback leaves the database unchanged on schema conflict', () => {
   const db = new DatabaseSync(':memory:');
   db.exec('CREATE TABLE sessions(id INTEGER)');
-  assert.throws(() => migrate(db, 'setup'));
+  assert.throws(() => migrate(db, true));
   assert.equal(
     db.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get(),
     undefined,
@@ -53,7 +51,9 @@ test('transaction rollback leaves the database unchanged on schema conflict', ()
   db.close();
 });
 
-const removeAdmin = 'DROP TABLE member_policy; DROP TABLE service_health;';
+const removeLocalSetup = 'ALTER TABLE settings DROP COLUMN adminPending;';
+const removeAdmin =
+  removeLocalSetup + 'DROP TABLE member_policy; DROP TABLE service_health;';
 const removeProgress =
   removeAdmin +
   `DROP TABLE notification_inbox; DROP TABLE discord_delivery;
@@ -65,7 +65,7 @@ DROP TABLE request_context; DROP TABLE auto_approval;`;
 
 test('version 1 upgrades preserve accounts and active sessions, and fail atomically on conflict', () => {
   const db = new DatabaseSync(':memory:');
-  migrate(db, 'bootstrap');
+  migrate(db, true);
   db.exec(removeWorkflow);
   db.exec(`
    INSERT INTO users VALUES(1,'single','digest','listener',1);
@@ -89,7 +89,7 @@ test('version 1 upgrades preserve accounts and active sessions, and fail atomica
   db.exec('DROP TABLE jobs');
   migrate(db);
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 7);
   assert.equal(
     db
       .prepare(
@@ -102,13 +102,13 @@ test('version 1 upgrades preserve accounts and active sessions, and fail atomica
   assert.equal(db.prepare('SELECT revision FROM settings').get()?.revision, 1);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   db.exec('PRAGMA user_version=999');
-  assert.throws(() => migrate(db, 'another'), /Unsupported/);
+  assert.throws(() => migrate(db, true), /Unsupported/);
   db.close();
 });
 
 test('v2 settings survive the wizard upgrade and a failed migration rolls back', () => {
   const db = new DatabaseSync(':memory:');
-  migrate(db, 'first');
+  migrate(db, true);
   db.exec(removeWorkflow);
   db.exec(`ALTER TABLE settings DROP COLUMN setupComplete;
  UPDATE settings SET revision=7,weeklyLimit=2;
@@ -130,7 +130,7 @@ test('v2 settings survive the wizard upgrade and a failed migration rolls back',
 
 test('v3 upgrades preserve configuration and never implicitly grant automatic approval', () => {
   const db = new DatabaseSync(':memory:');
-  migrate(db, 'bootstrap');
+  migrate(db, true);
   db.exec(removeWorkflow);
   db.exec(`PRAGMA user_version=3;
  INSERT INTO users VALUES(1,'owner','digest','admin',1);
@@ -147,7 +147,7 @@ test('v3 upgrades preserve configuration and never implicitly grant automatic ap
   );
   db.exec('DROP TABLE submission_steps');
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 7);
   assert.equal(db.prepare('SELECT * FROM auto_approval').get(), undefined);
   assert.equal(
     db.prepare('SELECT weeklyLimit FROM settings WHERE setupComplete=1').get()
@@ -164,7 +164,7 @@ test('v3 upgrades preserve configuration and never implicitly grant automatic ap
 
 test('v4 upgrades retain submitted work and private holds and roll back on a schema conflict', () => {
   const db = new DatabaseSync(':memory:');
-  migrate(db, 'bootstrap');
+  migrate(db, true);
   db.exec(removeProgress);
   db.exec(`INSERT INTO holds VALUES('scope','fingerprint','key','{}');
   INSERT INTO users VALUES(1,'member','digest','listener',1);
@@ -183,7 +183,7 @@ test('v4 upgrades retain submitted work and private holds and roll back on a sch
   );
   db.exec('DROP TABLE notification_inbox');
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 7);
   assert.equal(db.prepare('SELECT key FROM holds').get()?.key, 'key');
   assert.equal(
     db.prepare('SELECT processing FROM requests').get()?.processing,
@@ -195,11 +195,12 @@ test('v4 upgrades retain submitted work and private holds and roll back on a sch
 
 test('v5 administration upgrade is atomic and retains access, service settings and jobs', () => {
   const db = new DatabaseSync(':memory:');
-  migrate(db, 'bootstrap');
+  migrate(db, true);
   db.exec(removeAdmin);
   db.exec(`PRAGMA user_version=5;
     INSERT INTO users VALUES(1,'member','digest','listener',1);
     INSERT INTO auto_approval VALUES(1);
+    INSERT INTO invitations(hash,expires,issuer) VALUES('pending-invite',99,1);
     INSERT INTO events VALUES('setup',1,'member','join','success');
     INSERT INTO connections VALUES('Lidarr','scope','3.1.6.5079','','Test',42);
     INSERT INTO jobs(kind,generation,due) VALUES('maintenance',2,10);
@@ -210,7 +211,7 @@ test('v5 administration upgrade is atomic and retains access, service settings a
   db.exec('DROP TABLE service_health');
   migrate(db);
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 7);
   for (const table of [
     'auto_approval',
     'invitations',
@@ -226,4 +227,43 @@ test('v5 administration upgrade is atomic and retains access, service settings a
   );
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   db.close();
+});
+
+test('v6 retires even expired setup credentials and never reopens a closed installation', () => {
+  for (const prior of ['pending', 'expired', 'claimed', 'missing'] as const) {
+    const db = new DatabaseSync(':memory:');
+    migrate(db, true);
+    db.exec(
+      removeLocalSetup +
+        `PRAGMA user_version=6;
+      CREATE UNIQUE INDEX one_setup ON invitations((1)) WHERE issuer IS NULL;`,
+    );
+    if (prior === 'claimed')
+      db.exec(
+        "INSERT INTO users VALUES(1,'operator','digest','admin',1); INSERT INTO invitations(hash,expires,issuer) VALUES('keep-me',42,1);",
+      );
+    if (prior !== 'missing')
+      db.prepare(
+        "INSERT INTO invitations(hash,expires) VALUES('legacy',?)",
+      ).run(prior === 'expired' ? 0 : Date.now() + 86400000);
+    migrate(db);
+    assert.equal(
+      firstAdminPending(db),
+      prior === 'pending' || prior === 'expired',
+    );
+    assert.equal(
+      db.prepare('SELECT 1 FROM invitations WHERE issuer IS NULL').get(),
+      undefined,
+    );
+    if (prior === 'claimed') {
+      assert.equal(
+        db.prepare('SELECT hash FROM invitations').get()?.hash,
+        'keep-me',
+      );
+      db.exec('DELETE FROM invitations; DELETE FROM users;');
+      migrate(db, true);
+      assert.equal(firstAdminPending(db), false);
+    }
+    db.close();
+  }
 });

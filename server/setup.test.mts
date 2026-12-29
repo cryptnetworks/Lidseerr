@@ -25,9 +25,8 @@ const discover = { source: 'Plex', query: '', artist: '' };
 async function fixture(t: test.TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'lidseerr-setup-'));
   const file = join(dir, 'test.sqlite');
-  const code = token();
   let db = new DatabaseSync(file);
-  migrate(db, code);
+  migrate(db, true);
 
   const entries: Record<string, unknown> = {
     'system/status': {
@@ -94,7 +93,7 @@ async function fixture(t: test.TestContext) {
     await app.close();
     db.close();
     db = new DatabaseSync(file);
-    migrate(db, token());
+    migrate(db);
     app = await start();
   }
   t.after(async () => {
@@ -133,11 +132,14 @@ async function fixture(t: test.TestContext) {
       password: string,
       invitation?: string,
     ) {
-      const res = await call(invitation ? 'signup' : 'login', {
-        username,
-        password,
-        ...(invitation ? { code: invitation } : {}),
-      });
+      const res = await call(
+        invitation || (await ok('session')).setup ? 'signup' : 'login',
+        {
+          username,
+          password,
+          ...(invitation ? { code: invitation } : {}),
+        },
+      );
       assert.equal(res.statusCode, 200);
       cookie = String(res.headers['set-cookie']).split(';')[0];
       const me = await ok('session');
@@ -148,7 +150,7 @@ async function fixture(t: test.TestContext) {
   }
   const admin = client();
   assert.deepEqual(await admin.ok('session'), { setup: true });
-  const me = await admin.enter('operator', token(), code);
+  const me = await admin.enter('operator', token());
   assert.equal(me.setupPending, true);
   async function selection(source: Source, library = '1') {
     const { check, revision } = await admin.ok('setup/check', { source });

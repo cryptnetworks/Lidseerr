@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { digest, migrate, token, transaction } from '../../server/database.mts';
+import { digest, migrate, transaction } from '../../server/database.mts';
 import { application, connection } from '../../server/server.mts';
 
 const input = JSON.parse(readFileSync(0, 'utf8'));
@@ -24,8 +24,7 @@ const host = '127.0.0.1:5056';
 const origin = 'http://' + host;
 const read = connection(base, key);
 const db = new DatabaseSync(filename);
-const setup = token();
-migrate(db, start ? setup : undefined);
+migrate(db, start);
 // Verify durability before application startup can refresh the queue.
 if (!start && stage !== 'hold') {
   const persisted = db
@@ -56,7 +55,8 @@ async function member(username: string, code?: string) {
     if (expected === 200) return response.json();
   };
   const password = input.passwords[username];
-  if (code) await call('signup', { username, password, code });
+  if (start)
+    await call('signup', { username, password, ...(code ? { code } : {}) });
   else await call('login', { username, password });
   const session = await call('session');
   csrf = session.csrf;
@@ -97,7 +97,7 @@ function seedRequest(owner: number, approver: number) {
 }
 
 async function verify() {
-  const operator = await member('operator', start ? setup : undefined);
+  const operator = await member('operator');
   const admin = operator.call;
   const owner = await member(
     'listener',

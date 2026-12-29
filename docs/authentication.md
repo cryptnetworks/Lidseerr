@@ -2,9 +2,11 @@
 
 ## First sign-in
 
-1. Start with a private local data directory owned by the service account. Run `pnpm init-db` once, then start the [application](../README.md). Use that same account and `LIDSEERR_DATA` directory for all later commands. The default is `~/.lidseerr`.
-2. Open Lidseerr on loopback or through the configured HTTPS origin. Read the owner's `setup-code` file locally. Paste its contents into **Setup code**. Choose a username of 3–40 ASCII letters, digits, dots, dashes or underscores and a unique password of 15–256 characters. Keep codes and passwords out of commands, URLs, tickets and logs.
-3. The first successful redemption creates the administrator and permanently closes account bootstrap. The setup code expires after 24 hours. Before the first account exists, `pnpm init-db --renew` invalidates the previous code. After initial sign-in discard the spent file. Completing connection settings is a separate step. Only administrators receive its pending status.
+**Anyone with access to the local port can claim the first administrator account.** Use a trusted, isolated host. Keep the reverse proxy disconnected until you finish this step.
+
+1. Use a private local data directory owned by the service account. The default is `~/.lidseerr`. For a new installation, run `pnpm init-db` once. Start the [application](../README.md) with `PUBLIC_ORIGIN` unset. Use the same account and `LIDSEERR_DATA` directory for later commands.
+2. Open `http://127.0.0.1:PORT` directly. The default is [127.0.0.1:5056](http://127.0.0.1:5056). For a headless host, run `ssh -N -L 127.0.0.1:5056:127.0.0.1:5056 operator@server` on a trusted workstation and open the same address there. Substitute the SSH account and host and use the configured port on both ends. First-account creation rejects forwarded HTTP requests.
+3. Choose a username of 3–40 ASCII letters, digits, dots, dashes or underscores and a unique password of 15–256 characters. These are the only two fields required. The first successful registration permanently closes first-account creation. For HTTPS, set `PUBLIC_ORIGIN` now, restart the application, connect the proxy and sign in again. Service configuration in **Setup** is a separate step.
 4. Sign in as an administrator and open **People** to issue one invitation per listener. Share the code privately. The recipient selects **Use an invitation** and chooses local credentials. The code expires after 24 hours or on first successful use. Revoke unused codes in **People**. New accounts receive listener permissions, including access to the shared music catalogs configured for this installation.
 
 ## Manage people
@@ -46,7 +48,7 @@ Recovery requires local control of the service account. The web API has no recov
    node server/recover.mts operator
    ```
 
-3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 6 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
+3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 7 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
 4. Restart with `LIDARR_SUBMISSION_URL` and `DISCORD_WEBHOOK_FILE` unset, sign in again and check **Activity** for the recovery event. Issue replacement invitations only as needed. Review permissions and reconcile outstanding work with Lidarr and the staff channel before enabling either integration again. Read-only progress checks can still verify imports. Recovery never replays a submission or uncertain alert.
 
 The application and recovery process coordinate through SQLite locking on the sibling `lidseerr.sqlite.lock` file. The file may remain after shutdown. The operating system releases its lock when the owner exits. Never delete it to bypass a running process. If recovery fails, check that the service has stopped, the private data directory and build version match, the administrator is enabled and the password entries match. Preserve the original database if a consistency check fails.

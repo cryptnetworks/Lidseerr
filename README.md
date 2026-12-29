@@ -6,7 +6,7 @@ A self-hosted music request application for Lidarr, inspired by [Seerr](https://
 
 ## Run locally
 
-Use Node 24.12 or later in the Node 24 line and pnpm 11.25. Run from the repository root on a trusted machine. No Lidarr connection is required to create accounts.
+Use Node 24.12 or later in the Node 24 line and pnpm 11.25. Run from the repository root on a trusted, isolated host. **Anyone with local access can claim the first administrator account.** Keep the reverse proxy disconnected and `PUBLIC_ORIGIN` unset until you create that account. No Lidarr connection is required.
 
 ```sh
 pnpm install --frozen-lockfile --ignore-scripts
@@ -16,7 +16,7 @@ pnpm init-db
 pnpm start
 ```
 
-Open [Lidseerr on loopback](http://127.0.0.1:5056). The initialization command prints the path to a private setup code file. Enter its contents once to create the first administrator. Use a password of 15–256 characters. The setup code expires after 24 hours. Before the first account exists, run `pnpm init-db --renew` to replace an expired code. After setup, remove the spent code file. Later launches require only `pnpm start` unless you changed the client.
+Run `pnpm init-db` only once. Open [Lidseerr directly on loopback](http://127.0.0.1:5056) or use a [same-port SSH tunnel](docs/authentication.md#first-sign-in). Create the first administrator with just a username and a password of 15–256 characters. First-account creation rejects forwarded HTTP requests. For HTTPS, set `PUBLIC_ORIGIN` after creating the account, restart with `pnpm start` and sign in again.
 
 On first administrator sign-in, follow **Setup** to test Lidarr, select a root folder and profiles, and choose which music libraries to share. Each service is optional. **Save** applies that service immediately. **Finish setup** opens Discover. You can return to Setup at any time. Follow the [four-service setup guide](docs/media-libraries.md) to prepare credentials before testing.
 
@@ -35,13 +35,13 @@ Changing a password revokes other sessions. Sessions expire after 30 minutes idl
 
 [Connect Plex, Jellyfin or Navidrome](docs/media-libraries.md) using server-side files. Use only libraries intended for **every signed-in user**. A connected media server does not provide login or playback.
 
-**Upgrading from schemas 1–5** requires a backup of the private data directory before starting. The first startup migrates SQLite to schema 6. Hourly housekeeping now expires automated check events after 30 days and other audit events after 90 days. Existing setup choices, auto-approval grants, holds and request history are preserved. Back up before starting and review pending deliveries before enabling writes. Reconfirm account-wide sharing for Navidrome if previously configured without a library ID. See [storage, rollback and worker readiness](docs/storage.md).
+**Upgrading from schemas 1–6** requires a backup of the private data directory before starting. Startup migrates SQLite to schema 7 and preserves existing accounts, settings, grants, holds and request history. Unclaimed installations use the local first sign-in above, including those with expired setup codes. Hourly housekeeping expires automated check events after 30 days and other audit events after 90 days. Review pending deliveries before enabling writes. Reconfirm account-wide sharing for Navidrome if previously configured without a library ID. See [storage, rollback and worker readiness](docs/storage.md).
 
 | Variable | Purpose |
 | --- | --- |
 | LIDSEERR_DATA | Local persistent directory, default `~/.lidseerr`. Use the same value for initialization and startup. |
 | PORT | Loopback port, default 5056. |
-| PUBLIC_ORIGIN | Exact origin without a trailing slash. Defaults to loopback HTTP. For an HTTPS reverse proxy on the same host, use the public HTTPS origin, preserve its Host and keep the upstream private. |
+| PUBLIC_ORIGIN | Leave unset for first sign-in. For an HTTPS reverse proxy on the same host, use the exact HTTPS origin without a trailing slash, preserve its Host and keep the upstream private. |
 | LIDARR_URL | Optional operator-supplied Lidarr address. See the [integration guide](docs/import-assistance.md). |
 | Optional service-specific `*_KEY_FILE_B` | Second operator-provisioned path for [validated key rotation](docs/administration.md#rotate-a-music-service-credential). Leave unset for single-file operation. |
 | LIDARR_KEY_FILE | Optional owner-only file containing the API key. Required when configuring Lidarr. |
@@ -49,7 +49,7 @@ Changing a password revokes other sessions. Sessions expire after 30 minutes idl
 | LIDARR_SUBMISSION_URL | Leave unset for read-only access. An exact match with LIDARR_URL enables [album-only delivery](docs/requests.md#operator-safeguards) and can release queued approvals. |
 | PUBLIC_BACKDROPS | Optional. Use `random` for library-wide artist fanart or choose up to eight IDs such as `artist:12,album:45`. **Anyone who can reach sign-in can see the selected art. Random mode includes current and future artists.** Leave unset to use only the bundled concert scene. |
 
-The server binds to 127.0.0.1. Use plain HTTP only for local development. The reverse proxy must terminate TLS for remote access. The application ignores forwarded headers and limits logins by both username and connecting IP, so users sharing a proxy also share that limit. The unauthenticated `GET /health` endpoint checks database availability.
+The server binds to 127.0.0.1. Use plain HTTP only for local setup and development. The reverse proxy must terminate TLS for remote access. Login limits apply by username and connecting IP, so users sharing a proxy also share that limit. The unauthenticated `GET /health` endpoint checks database availability.
 
 ## From the standalone Import Assistance preview
 
@@ -65,7 +65,7 @@ For ongoing backups, stop the application and copy the entire private data direc
 
 ## Development
 
-The client lives in `web/`, the API in `server/` and shared data contracts in `shared/`. The build rejects server and lab code in the browser bundle. The current implementation uses Node SQLite in WAL mode and explicit versioned SQL. Account data, hashed sessions, invitations, holds, requests, jobs and audit events share one database. The API uses Argon2id for passwords. The setup and invitation codes are high-entropy credentials stored as hashes in SQLite.
+The client lives in `web/`, the API in `server/` and shared data contracts in `shared/`. The build rejects server and lab code in the browser bundle. The current implementation uses Node SQLite in WAL mode and explicit versioned SQL. Account data, hashed sessions, invitations, holds, requests, jobs and audit events share one database. The API uses Argon2id for passwords and stores only hashes of invitation codes.
 
 - [Developer workflow and CI](docs/development.md)
 - [Lidarr compatibility matrix](docs/lidarr-compatibility.md)

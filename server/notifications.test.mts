@@ -46,7 +46,7 @@ function temp(t: TestContext) {
 
 function fixture(t: TestContext, file = ':memory:') {
   const db = new DatabaseSync(file);
-  migrate(db, 'setup');
+  migrate(db, true);
   if (!db.prepare('SELECT 1 FROM users').get()) {
     db.exec(`INSERT INTO users VALUES(1,'private-owner','hash','listener',1),
       (2,'private-follower','hash','listener',1),(3,'private-staff','hash','moderator',1),

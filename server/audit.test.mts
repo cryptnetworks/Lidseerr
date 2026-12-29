@@ -22,7 +22,7 @@ type Entry = {
 
 async function fixture(t: TestContext, jobs = false) {
   const db = new DatabaseSync(':memory:');
-  migrate(db, 'setup');
+  migrate(db, true);
   const now = Date.now();
   db.exec(`INSERT INTO users VALUES(1,'Listener','hash','listener',1),
  (2,'Reviewer','hash','moderator',1),(3,'Operator','hash','admin',1);

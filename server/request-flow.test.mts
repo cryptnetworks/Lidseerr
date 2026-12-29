@@ -44,7 +44,7 @@ function evidence(): AlbumStatus {
 
 async function fixture(t: TestContext) {
   const db = new DatabaseSync(':memory:');
-  migrate(db, 'setup');
+  migrate(db, true);
   db.exec(`INSERT INTO users VALUES
     (1,'requester-one','hash','listener',1),(2,'follower-two','hash','listener',1),
     (3,'reviewer-three','hash','moderator',1),(4,'admin-four','hash','admin',1)`);

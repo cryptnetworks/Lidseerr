@@ -2,7 +2,9 @@
 
 ## Installation and upgrades
 
-Run one Lidseerr process with its SQLite files on local storage. Use `pnpm init-db` once for a new installation. A missing database stops startup. Before upgrading from versions 1–5, stop the application and take a consistent, encrypted backup of its complete private data directory. Keep secrets outside the repository. The database upgrades automatically to version 6 when opened. Existing accounts, session digests, invitations, requests, holds and audit events stay in place. Schema 5 introduced request progress, inbox and alert tables. Schema 6 adds member policy overrides and service health without granting permissions, replaying notifications or changing verified targets. Starting this build also enables [event expiry](audit.md). Back up any required historical evidence before the first run.
+Run one Lidseerr process with its SQLite files on local storage. Use `pnpm init-db` once for a new installation. A missing database stops startup. Before upgrading from versions 1–6, stop the application and take a consistent, encrypted backup of its complete private data directory. Keep secrets outside the repository. The database upgrades automatically to version 7 when opened. Existing accounts, session digests, member invitations, requests, holds and audit events stay in place. Schema 5 introduced request progress, inbox and alert tables. Schema 6 added member policy overrides and service health. Review [event expiry](audit.md) and back up any required historical evidence before the first run.
+
+Schema 7 retires setup codes. If nobody claimed the installation, isolate the host before starting it and follow the [local first sign-in](authentication.md#first-sign-in) with the existing database, even if the old code expired. Initialization no longer creates a code file. Lidseerr ignores any old `setup-code` file in the data directory. You can remove that file manually.
 
 All schema steps run under one SQLite write transaction. Unknown versions fail closed and a migration error rolls back its changes. Check the error locally, correct the underlying problem and retry. To revert a successful upgrade, stop the app, preserve the upgraded directory for investigation and restore the complete pre-upgrade directory into an empty location using the previous build. Never mix database, WAL or shared-memory files from different snapshots. Invalidate restored sessions and outstanding account invitations before exposing the restored service. Review any state that changed after the backup.
 
@@ -19,7 +21,7 @@ All schema steps run under one SQLite write transaction. Unknown versions fail c
 
 ## Background jobs
 
-Hourly housekeeping removes expired sessions, expired user invitations and old completed housekeeping jobs. It preserves first-run invitations for local renewal. Housekeeping retries transient failures after 1, 2, 4 and 8 seconds, up to five attempts.
+Hourly housekeeping removes expired sessions, expired user invitations and old completed housekeeping jobs. Housekeeping retries transient failures after 1, 2, 4 and 8 seconds, up to five attempts.
 
 Lidarr writes are off by default. Approved requests can still be checked against the library. **Enabling the submission worker can process previously queued approvals.** Leave both `LIDARR_SUBMISSION_URL` and `DISCORD_WEBHOOK_FILE` unset during restore. Reconcile outstanding work before enabling either. Offline [administrator recovery](authentication.md) moves queued and leased submission jobs to review and disables Discord delivery.
 

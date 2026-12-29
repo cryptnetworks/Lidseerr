@@ -3,7 +3,7 @@ import { createNotificationTables } from './notifications.mts';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { randomBytes, createHash } from 'node:crypto';
 
 export const dataDir = resolve(
@@ -26,7 +26,7 @@ export function transaction<T>(db: DatabaseSync, work: () => T): T {
   }
 }
 
-function createAccounts(db: DatabaseSync, setupCode: string) {
+function createAccounts(db: DatabaseSync) {
   db.exec(`
  CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE, password TEXT NOT NULL,
  role TEXT NOT NULL CHECK(role IN ('listener','moderator','admin')), enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)));
@@ -34,15 +34,10 @@ function createAccounts(db: DatabaseSync, setupCode: string) {
  created INTEGER NOT NULL, active INTEGER NOT NULL);
  CREATE INDEX sessions_user ON sessions(userId);
  CREATE TABLE invitations(id INTEGER PRIMARY KEY AUTOINCREMENT,hash TEXT UNIQUE NOT NULL, expires INTEGER NOT NULL,issuer INTEGER REFERENCES users(id));
- CREATE UNIQUE INDEX one_setup ON invitations((1)) WHERE issuer IS NULL;
  CREATE TABLE IF NOT EXISTS holds(scope TEXT,fingerprint TEXT,key TEXT UNIQUE,data TEXT,PRIMARY KEY(scope,fingerprint));
  CREATE TABLE IF NOT EXISTS events(key TEXT,time INTEGER,actor TEXT,action TEXT,outcome TEXT);
  CREATE INDEX events_time ON events(time);
  PRAGMA user_version=1;`);
-  db.prepare('INSERT INTO invitations(hash,expires) VALUES(?,?)').run(
-    digest(setupCode),
-    Date.now() + 86400000,
-  );
 }
 
 function createRequestStorage(db: DatabaseSync) {
@@ -130,19 +125,23 @@ function createAdministration(db: DatabaseSync) {
   `);
 }
 
-export function migrate(db: DatabaseSync, setupCode?: string) {
+export function migrate(db: DatabaseSync, initialize = false) {
   db.exec(
     'PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;',
   );
   transaction(db, () => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (version === 6) return;
-    if (version === 5) return createAdministration(db);
-    if (version === 0 && setupCode) createAccounts(db, setupCode);
-    else if (version !== 1 && version !== 2 && version !== 3 && version !== 4)
+    if (version === 7) return;
+    if (
+      typeof version !== 'number' ||
+      version < 0 ||
+      version > 6 ||
+      (version === 0 && !initialize)
+    )
       throw Error('Unsupported or uninitialized database');
-    if (version === 0 || version === 1) createRequestStorage(db);
-    if (version !== 3 && version !== 4)
+    if (version === 0) createAccounts(db);
+    if (version < 2) createRequestStorage(db);
+    if (version < 3)
       db.exec(`
      ALTER TABLE settings ADD COLUMN setupComplete INTEGER NOT NULL DEFAULT 0 CHECK(setupComplete IN (0,1));
      CREATE TABLE connections(
@@ -156,7 +155,7 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
      ) STRICT;
      PRAGMA user_version=3;
     `);
-    if (version !== 4)
+    if (version < 4)
       db.exec(`
     CREATE TABLE request_context(
       requestId INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE,
@@ -183,7 +182,8 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
     ) STRICT;
     PRAGMA user_version=4;
     `);
-    db.exec(`
+    if (version < 5) {
+      db.exec(`
     CREATE TABLE request_progress(
       requestId INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE,
       attempted INTEGER NOT NULL,
@@ -198,12 +198,29 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
     ) STRICT;
     CREATE INDEX progress_due ON request_progress(due);
     `);
-    createNotificationTables(db);
-    createAdministration(db);
+      createNotificationTables(db);
+    }
+    if (version < 6) createAdministration(db);
+    // Empty storage alone never authorizes a new administrator. Only explicit
+    // initialization or an outstanding legacy first-run record opens setup.
+    db.exec(
+      'ALTER TABLE settings ADD COLUMN adminPending INTEGER NOT NULL DEFAULT 0 CHECK(adminPending IN (0,1))',
+    );
+    db.prepare(
+      `UPDATE settings SET adminPending=1 WHERE id=1 AND NOT EXISTS(SELECT 1 FROM users)
+      AND (?=1 OR EXISTS(SELECT 1 FROM invitations WHERE issuer IS NULL))`,
+    ).run(Number(version === 0));
+    db.exec(`DELETE FROM invitations WHERE issuer IS NULL;
+      DROP INDEX IF EXISTS one_setup;
+      PRAGMA user_version=7;`);
   });
 }
-export function initialized(db: DatabaseSync) {
-  return !!db.prepare('SELECT 1 FROM users LIMIT 1').get();
+export function firstAdminPending(db: DatabaseSync) {
+  return !!db
+    .prepare(
+      'SELECT 1 FROM settings WHERE id=1 AND adminPending=1 AND NOT EXISTS(SELECT 1 FROM users)',
+    )
+    .get();
 }
 export function openDatabase() {
   if (!existsSync(dbPath))
@@ -211,8 +228,8 @@ export function openDatabase() {
   const db = new DatabaseSync(dbPath);
   migrate(db);
   if (
-    !initialized(db) &&
-    !db.prepare('SELECT 1 FROM invitations WHERE issuer IS NULL').get()
+    !firstAdminPending(db) &&
+    !db.prepare('SELECT 1 FROM users LIMIT 1').get()
   )
     throw Error('Invalid initialization state');
   return db;
@@ -220,40 +237,30 @@ export function openDatabase() {
 if (import.meta.main) {
   process.umask(0o077);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const code = token();
-  if (process.argv[2] === '--renew') {
-    const db = openDatabase();
-    transaction(db, () => {
-      if (initialized(db)) throw Error('Setup is permanently closed');
-      db.prepare(
-        'UPDATE invitations SET hash=?,expires=? WHERE issuer IS NULL',
-      ).run(digest(code), Date.now() + 86400000);
-    });
-    db.close();
-  } else {
-    if (existsSync(dbPath)) throw Error('Database already exists');
-    const source = process.argv[2];
-    if (source) {
-      const prior = new DatabaseSync(source, { readOnly: true });
-      if (
-        prior.prepare('PRAGMA user_version').get()?.user_version !== 0 ||
-        prior
-          .prepare(
-            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
-          )
-          .all()
-          .map((x) => x.name)
-          .join(',') !== 'events,holds'
-      )
-        throw Error('Expected the original Import Assistance database');
-      await backup(prior, dbPath);
-      prior.close();
-    }
-    const db = new DatabaseSync(dbPath);
-    migrate(db, code);
-    db.close();
+  if (process.argv.length > 3 || process.argv[2]?.startsWith('-'))
+    throw Error('Usage: pnpm init-db [original Import Assistance database]');
+  if (existsSync(dbPath)) throw Error('Database already exists');
+  const source = process.argv[2];
+  if (source) {
+    const prior = new DatabaseSync(source, { readOnly: true });
+    if (
+      prior.prepare('PRAGMA user_version').get()?.user_version !== 0 ||
+      prior
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
+        )
+        .all()
+        .map((x) => x.name)
+        .join(',') !== 'events,holds'
+    )
+      throw Error('Expected the original Import Assistance database');
+    await backup(prior, dbPath);
+    prior.close();
   }
-  const file = join(dataDir, 'setup-code');
-  writeFileSync(file, code + '\n', { mode: 0o600 });
-  console.log('One-time setup code file', file);
+  const db = new DatabaseSync(dbPath);
+  migrate(db, true);
+  db.close();
+  console.log(
+    'Database initialized. Start Lidseerr on loopback to create the first administrator.',
+  );
 }

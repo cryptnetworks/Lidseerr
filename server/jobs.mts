@@ -112,10 +112,7 @@ function maintenance(db: DatabaseSync, now: number) {
       now - hour / 2,
       now - 168 * hour,
     );
-    // Expired bootstrap codes remain renewable until the first administrator exists.
-    db.prepare(
-      'DELETE FROM invitations WHERE issuer IS NOT NULL AND expires<=?',
-    ).run(now);
+    db.prepare('DELETE FROM invitations WHERE expires<=?').run(now);
     db.prepare(
       "DELETE FROM jobs WHERE kind='maintenance' AND state='complete' AND due<?",
     ).run(now - 24 * hour);

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,7 +27,7 @@ async function check(path: string) {
 }
 try {
   execFileSync(process.execPath, ['server/database.mts'], { env });
-  assert.equal(statSync(join(data, 'setup-code')).mode & 0o077, 0);
+  assert.equal(existsSync(join(data, 'setup-code')), false);
   const app = spawn(process.execPath, ['server/server.mts'], {
     env,
     stdio: ['ignore', 'ignore', 'inherit'],
@@ -67,8 +67,26 @@ try {
       (await fetch(origin + '/api/v1/holds', { redirect: 'error' })).status,
       401,
     );
+    const claim = () =>
+      fetch(origin + '/api/v1/signup', {
+        method: 'POST',
+        redirect: 'error',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          username: 'operator',
+          password: 'isolated-smoke-test-password',
+        }),
+        signal: AbortSignal.timeout(3000),
+      });
+    const first = await claim();
+    assert.equal(first.status, 200);
+    assert.ok(first.headers.get('set-cookie'));
+    assert.equal((await claim()).status, 400);
+    assert.deepEqual(await (await check('/api/v1/session')).json(), {
+      setup: false,
+    });
     console.log(
-      'Fresh initialization, health, worker readiness, browser assets, session and protected API passed on loopback.',
+      'Initialization, health, readiness, browser assets, protected API and one-time local administrator creation passed on loopback.',
     );
   } finally {
     if (app.exitCode === null) app.kill();

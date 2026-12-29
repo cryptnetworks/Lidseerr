@@ -37,7 +37,7 @@ Start with albums and EPs supported by the configured metadata profile. A reques
 
 ## Administration
 
-- A single-use setup secret protects first account creation. The wizard tests one Lidarr connection, loads root folders and quality and metadata profiles, and saves validated defaults. Show the detected version and last successful sync.
+- The operator creates the first administrator through [direct loopback setup](authentication.md#first-sign-in) on an isolated host. The wizard tests one Lidarr connection, loads root folders and quality and metadata profiles, and saves validated defaults. Show the detected version and last successful sync.
 - Local accounts are invite-only. Listeners request and follow. Moderators and administrators can approve or decline. Declines require a public reason. Administrators manage users, settings and integrations. Auto-approval is a separate permission, off by default.
 - Apply a configurable rolling seven-day limit to new requests per listener, including auto-approved ones. Show the remaining allowance before submission. Count submissions even after withdrawal or decline. Reject duplicates before charging quota.
 - Staff see pending items in **Review queue** and approved work in **Delivery**. Both show the requester and original observation time. Private audit events identify the decision maker. Listeners see only the public decision reason and progress. Manual submission retries remain disabled.

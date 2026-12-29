@@ -41,7 +41,7 @@ if (!isMainThread) {
     const temp = mkdtempSync(join(tmpdir(), 'lidseerr-requests-'));
     const file = join(temp, 'app.sqlite');
     const db = new DatabaseSync(file);
-    migrate(db, 'bootstrap');
+    migrate(db, true);
     db.exec(
       "INSERT INTO users VALUES(1,'first','hash','listener',1),(2,'second','hash','listener',1)",
     );

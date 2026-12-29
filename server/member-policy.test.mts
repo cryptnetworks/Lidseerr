@@ -28,7 +28,7 @@ const release = (number: number) => ({
 
 async function fixture(t: TestContext) {
   const db = new DatabaseSync(':memory:');
-  migrate(db, 'setup');
+  migrate(db, true);
   db.exec(`INSERT INTO users VALUES
     (1,'alex','hash','listener',1),(2,'chris','hash','listener',1),
     (3,'staff','hash','moderator',1),(4,'owner','hash','admin',1)`);

@@ -25,7 +25,7 @@ const host = '127.0.0.1:5056',
   origin = 'http://' + host;
 function fixture(t: test.TestContext) {
   const db = new DatabaseSync(':memory:');
-  migrate(db, token());
+  migrate(db, true);
   db.exec(`
     INSERT INTO users VALUES(1,'operator','hash','admin',1),(2,'listener','hash','listener',1),(3,'follower','hash','listener',1),(4,'moderator','hash','moderator',1);
     DELETE FROM invitations;

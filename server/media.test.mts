@@ -216,9 +216,8 @@ test('Lidarr catalog and shuffle share one read, suppress private fields and sco
 
 test('Discover requires a session, scopes images and artist IDs and keeps health tests admin-only', async (t) => {
   const db = new DatabaseSync(':memory:');
-  const code = token();
-  migrate(db, code);
-  const origin = 'https://example.org';
+  migrate(db, true);
+  const origin = 'http://127.0.0.1:5056';
   let reads = 0;
   const library: Library = {
     name: 'Plex',
@@ -256,7 +255,12 @@ test('Discover requires a session, scopes images and artist IDs and keeps health
     app.inject({
       method: payload ? 'POST' : 'GET',
       url: '/api/v1/' + path,
-      headers: { host: 'example.org', origin, cookie, 'x-csrf-token': csrf },
+      headers: {
+        host: new URL(origin).host,
+        origin,
+        cookie,
+        'x-csrf-token': csrf,
+      },
       payload,
     });
   const browse = (query = '', artist = '') =>
@@ -266,7 +270,6 @@ test('Discover requires a session, scopes images and artist IDs and keeps health
   const signup = await call('signup', {
     username: 'operator',
     password: token(),
-    code,
   });
   cookie = String(signup.headers['set-cookie']).split(';')[0];
   assert.equal((await browse()).statusCode, 403);

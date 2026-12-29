@@ -12,7 +12,7 @@ pnpm audit --audit-level high
 
 The install uses the committed lockfile without package lifecycle scripts. The workspace sets a one-day minimum dependency age. Review lockfile changes, dependency licenses and any new network access before updating. Avoid adding exceptions for new releases without review.
 
-For interactive local development, set `LIDSEERR_DATA` to a new private directory, run `pnpm init-db` once and use `pnpm dev`. Open [the loopback preview](http://127.0.0.1:5056/). The setup command prints a path to the one-time administrator code. Keep the file and directory private. Restart `pnpm dev` to rebuild after client edits. See [configuration and backups](../README.md) for normal operation.
+For interactive local development, set `LIDSEERR_DATA` to a new private directory on an isolated host, leave `PUBLIC_ORIGIN` unset, run `pnpm init-db` once and use `pnpm dev`. Open [the loopback preview](http://127.0.0.1:5056/) directly and [create the first administrator](authentication.md#first-sign-in) with a username and password. Restart `pnpm dev` to rebuild after client edits. See [configuration and backups](../README.md) for normal operation.
 
 ## Local evidence
 

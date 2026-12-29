@@ -196,12 +196,8 @@ function Login({ setup }: { setup: boolean }) {
               ? 'Join Lidseerr'
               : 'Login with Lidseerr'}
         </h1>
-        {joining && (
-          <Secret
-            name="code"
-            label={setup ? 'Setup code' : 'Invitation code'}
-            joining={joining}
-          />
+        {joining && !setup && (
+          <Secret name="code" label="Invitation code" joining={joining} />
         )}
         <input
           aria-label="Username"
@@ -213,18 +209,15 @@ function Login({ setup }: { setup: boolean }) {
         />
         <Secret name="password" label="Password" joining={joining} />
         {joining && (
-          <p className="hint">
-            {setup && (
-              <>
-                Paste the contents of the <b>setup-code</b> file.{' '}
-              </>
-            )}
-            Use at least 15 characters for your password.
-          </p>
+          <p className="hint">Use at least 15 characters for your password.</p>
         )}
         <button className="primary" disabled={busy}>
           <ArrowRightEndOnRectangleIcon />
-          {joining ? 'Create account' : 'Sign In'}
+          {setup
+            ? 'Create administrator'
+            : joining
+              ? 'Create account'
+              : 'Sign In'}
         </button>
         <p role="alert">{message}</p>
         {!setup && (
@@ -581,7 +574,9 @@ function Shell({ session }: { session: Session }) {
   );
 }
 function App() {
-  const [state, set] = useState<Session | { setup: boolean }>();
+  const [state, set] = useState<
+    Session | { setup: boolean; localSetupRequired?: boolean }
+  >();
   const { run, message } = useAction();
   useEffect(() => {
     const channel = new BroadcastChannel('lidseerr-session');
@@ -590,6 +585,20 @@ function App() {
     return () => channel.close();
   }, []);
   if (!state) return <main>{message || 'Loading Lidseerr…'}</main>;
+  if ('localSetupRequired' in state && state.localSetupRequired)
+    return (
+      <main className="login">
+        <Backdrops />
+        <Brand />
+        <article>
+          <h1>Local setup required</h1>
+          <p>
+            Ask the server owner to create the first administrator directly on
+            the Lidseerr host. Refresh this page when setup is complete.
+          </p>
+        </article>
+      </main>
+    );
   return 'user' in state ? (
     <Shell key={state.user.id} session={state} />
   ) : (

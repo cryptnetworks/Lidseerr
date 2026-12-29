@@ -46,7 +46,7 @@ With the first copied component, create a repository inventory with local path, 
 
 ## Desktop and mobile preview
 
-Run `pnpm build` and `node tools/preview.mts` to serve the [isolated preview](../tools/preview.mts). Open the printed loopback address in a private browser window and create a disposable administrator using the printed file path and a unique test password. Select **Discover** in the navigation to leave Setup. The preview uses an in-memory database and a fictional catalog. No external accounts, integration configuration, actual music or existing data directory are used. Stop with Control-C to discard the session.
+Run `pnpm build` and `node tools/preview.mts` to serve the [isolated preview](../tools/preview.mts). Open the printed loopback address directly in a private browser window and create a disposable administrator with a username and unique test password. Select **Discover** in the navigation to leave Setup. The preview uses an in-memory database and a fictional catalog. No external accounts, integration configuration, actual music or existing data directory are used. Stop with Control-C to discard the session.
 
 - At 1280 × 720, check the sidebar, named arrows, disabled first arrow and expanded shelf. Tab to a card, press Enter to open it, then Escape to return focus. Open an artist and return.
 - At 390 × 844, verify bottom navigation, swiping within the shelf, placeholders, readable album details and no horizontal page overflow.
