@@ -30,3 +30,16 @@ With the first copied component, create a repository inventory with local path, 
 ### First presentation adaptations
 
 `web/app.tsx` and `web/style.css` adapt [Login](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275/src/components/Login), [ImageFader](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275/src/components/Common/ImageFader) and [Layout including Sidebar and SearchInput](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275/src/components/Layout). React and plain CSS implement the layout with local Inter and Heroicons. Lidseerr supplies its own logo, concert scene, local account forms, page search and role-aware navigation. [Distributed notices](../public/THIRD_PARTY_NOTICES.md) include the Seerr MIT license. Run the production build and server tests for public artwork and account boundaries. Check sign-in, the account menu and Import Assistance at desktop and phone widths.
+
+### Common controls and Discover
+
+`web/components/Controls.tsx` adapts the [Seerr Common controls](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275/src/components/Common) at the review baseline. All paths in the table are relative to that immutable directory. The port uses React (MIT), Heroicons (MIT) and local CSS. See [distributed notices](../public/THIRD_PARTY_NOTICES.md).
+
+| Upstream path | Choice and local changes |
+| --- | --- |
+| Button/index.tsx | Use native typed button props and callbacks with a disabled busy state. Drop link polymorphism and tailwind-merge. |
+| Alert/index.tsx | Use the warning icon, visible text and alert role for failed library reads. Omit unused variants. |
+| LoadingSpinner/index.tsx | Reuse the small circle and arc geometry, with a named status and reduced-motion CSS in place of SVG animation. |
+| Table/index.tsx | Defer. Shelf cards and mobile role controls have no tabular sorting or column semantics. |
+
+`web/Discover.tsx` adapts the presentation of [Slider](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275/src/components/Slider) using native scrolling, arrow keys and an expandable grid. Check the title toggle, disabled edge arrows, album dialog Escape and focus return, error retry, missing covers and mobile layout. CI checks module boundaries, the production bundle and the shipped license text.

@@ -19,7 +19,8 @@ function id(x: unknown): x is number {
 }
 function text(x: unknown) {
   return typeof x === 'string'
-    ? x.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 150)
+    ? // eslint-disable-next-line no-control-regex -- strip control characters before display
+      x.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 150)
     : '';
 }
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');

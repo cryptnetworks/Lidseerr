@@ -21,3 +21,25 @@ export type Holds = {
   lidarr?: string;
   errors?: number;
 };
+
+export type Source = 'Lidarr' | 'Plex' | 'Jellyfin' | 'Navidrome';
+export type Music = {
+  id: string;
+  kind: 'artist' | 'album';
+  title: string;
+  artist?: string;
+  artistId?: string;
+  detail?: string;
+  year?: number;
+  type?: string;
+  art?: string;
+  genres?: string[];
+  mbid?: string;
+};
+export type Shelf = { title: string; items: Music[] };
+export type Discovery = {
+  sources: Source[];
+  source?: Source;
+  shelves: Shelf[];
+  limited?: boolean;
+};

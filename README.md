@@ -2,7 +2,7 @@
 
 A self-hosted music request application for Lidarr, inspired by [Seerr](https://docs.seerr.dev/).
 
-**Development build.** The main application now includes local accounts, invitations, role management, Import Assistance, a Lidarr connection check and an activity log. Browsing, submitting music requests, approval automation and notifications are still planned.
+**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Local accounts, invitations, roles, administrator connection tests, Import Assistance and an activity log are included. Music request submission, approvals, playback and notifications remain future work.
 
 ## Run locally
 
@@ -22,13 +22,17 @@ Use **People** to generate a one-use invitation, share the code privately and ha
 
 | Access | Capabilities |
 | --- | --- |
-| Listener | Sign in and change own password. No import diagnostics or staff data. |
+| Listener | Browse and search shared libraries, open albums and discographies, and change own password. No import diagnostics or staff data. |
 | Moderator | Listener access plus read-only Import Assistance. |
 | Administrator | Scan and recheck imports, open Lidarr, test connectivity, manage accounts and invitations, review recent activity. |
 
 Changing a password revokes other sessions. Sessions expire after 30 minutes idle or seven days absolute. There is no password reset or offline administrator recovery command yet. Keep a second trusted administrator and protected backups. Do not use this development build for public deployment.
 
 ## Configuration
+
+[Connect Plex, Jellyfin or Navidrome](docs/media-libraries.md) using server-side files. Use only libraries intended for **every signed-in user**. A connected media server does not provide login or playback.
+
+**Upgrading from v1** — back up the private data directory before starting. The first startup migrates SQLite automatically. See [storage, rollback and worker readiness](docs/storage.md).
 
 | Variable | Purpose |
 | --- | --- |
@@ -57,6 +61,8 @@ For ongoing backups, stop the application and copy the entire private data direc
 
 The client lives in `web/`, the API in `server/` and shared data contracts in `shared/`. The build rejects server and lab code in the browser bundle. The current implementation uses Node SQLite in WAL mode and explicit versioned SQL. Account data, hashed sessions, invitations, holds and audit events share one database. The API uses Argon2id for passwords. The setup and invitation codes are high-entropy credentials stored as hashes in SQLite.
 
+- [Developer workflow and CI](docs/development.md)
+- [Lidarr compatibility matrix](docs/lidarr-compatibility.md)
 - [Import Assistance and Lidarr configuration](docs/import-assistance.md)
 - [Product and architecture](docs/design.md)
 - [Security architecture](docs/security-architecture.md) and [verification plan](docs/security-verification.md)

@@ -1,40 +1,32 @@
+import { registerJobs } from './jobs.mts';
+import { lidarrCatalog, registerDiscover } from './discover.mts';
+import { mediaLibraries, type Library } from './media.mts';
 import { artworkSources, loadArt, randomArtwork } from './artwork.mts';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
-import { statSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { openDatabase } from './database.mts';
 import { accounts, ApiError, body } from './auth.mts';
 import { DatabaseSync } from 'node:sqlite';
-import { isIPv4 } from 'node:net';
+import { privateDestination, bytes, secret } from './remote.mts';
 import { assistance, type Read } from './service.mts';
 
 export function connection(address: string, key: string, http = false): Read {
-  const url = new URL(address);
-  const host = url.hostname;
-  const local = host === '127.0.0.1';
-  const lan = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
-  if (
-    !isIPv4(host) ||
-    (!local && !lan) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    !/^\/(?:[a-zA-Z0-9_-]+\/)*$/.test(url.pathname) ||
-    (url.protocol !== 'https:' &&
-      !(url.protocol === 'http:' && (local || http))) ||
-    !key
-  )
-    throw Error('Invalid operator configuration');
+  const url = privateDestination(address, key, http);
   return async (route, params) => {
     const catalog = route === 'artist';
+    const albums =
+      route === 'album' &&
+      /^[1-9]\d{0,8}$/.test(params?.artistId ?? '') &&
+      Object.keys(params ?? {}).length === 1;
     const art =
-      /^mediacover\/(artist\/[1-9]\d{0,8}\/fanart|album\/[1-9]\d{0,8}\/cover)\.jpg$/.test(
+      /^mediacover\/(artist\/[1-9]\d{0,8}\/(fanart|poster)|album\/[1-9]\d{0,8}\/cover)\.jpg$/.test(
         route,
       );
     if (
       !catalog &&
+      !albums &&
       !art &&
       !/^(system\/status|rootfolder|qualityprofile|metadataprofile|queue|album\/\d+|track|trackfile|manualimport)$/.test(
         route,
@@ -45,26 +37,19 @@ export function connection(address: string, key: string, http = false): Read {
     endpoint.search = new URLSearchParams(params).toString();
     const response = await fetch(endpoint, {
       redirect: 'error',
-      signal: AbortSignal.timeout(catalog ? 90000 : 10000),
+      signal: AbortSignal.timeout(catalog ? 90000 : albums ? 60000 : 10000),
       headers: { 'X-Api-Key': key },
     });
-    if (!response.ok || !response.body) {
-      await response.body?.cancel();
-      throw Error();
-    }
-    let length = 0;
-    const chunks = [];
-    for await (const chunk of response.body) {
-      length += chunk.length;
-      if (length > (catalog ? 64_000_000 : 2_000_000)) throw Error();
-      chunks.push(chunk);
-    }
+    const data = await bytes(
+      response,
+      catalog ? 64_000_000 : route === 'album' ? 12_000_000 : 2_000_000,
+    );
     if (art)
       return response.headers.get('content-type')?.split(';')[0] ===
         'image/jpeg'
-        ? Buffer.concat(chunks)
+        ? data
         : null;
-    return JSON.parse(Buffer.concat(chunks).toString());
+    return JSON.parse(data.toString());
   };
 }
 
@@ -74,6 +59,7 @@ export async function application(
   origin: string,
   lidarr?: Integration,
   publicBackdrops = '',
+  media: Library[] = [],
 ) {
   const endpoint = new URL(origin);
   if (
@@ -131,8 +117,10 @@ export async function application(
     const bytes = readFileSync(new URL('../dist/' + file, import.meta.url));
     app.get(route, async (_, reply) => reply.type(type).send(bytes));
   }
+  const catalog = lidarr ? lidarrCatalog(lidarr.read) : undefined;
   const automatic = publicBackdrops === 'random';
-  const rotation = automatic && lidarr ? randomArtwork(lidarr.read) : undefined;
+  const rotation =
+    automatic && catalog ? randomArtwork(catalog.artworkRead) : undefined;
   const sources = automatic ? [] : artworkSources(publicBackdrops);
   // Warm the cache without blocking the login form.
   if (rotation) void rotation.list();
@@ -163,6 +151,12 @@ export async function application(
   );
   app.get('/health', async () => ({ ok: !!db.prepare('SELECT 1').get() }));
   const requireUser = accounts(app, db, endpoint.protocol === 'https:');
+  registerJobs(app, db, (req) => requireUser(req, 'admin'));
+  registerDiscover(
+    app,
+    requireUser,
+    catalog ? [...media, catalog.library] : media,
+  );
   let busy = false;
   function snapshot(admin: boolean) {
     if (!lidarr) return { configured: false, cards: [] };
@@ -243,24 +237,21 @@ if (import.meta.main) {
   if (env.LIDARR_URL || env.LIDARR_KEY_FILE) {
     const file = env.LIDARR_KEY_FILE,
       base = env.LIDARR_URL?.replace(/\/?$/, '/');
-    if (
-      !base ||
-      !file ||
-      !statSync(file).isFile() ||
-      statSync(file).mode & 0o077
-    )
+    if (!base || !file)
       throw Error('Provide LIDARR_URL and an owner-only LIDARR_KEY_FILE.');
     integration = {
       base,
-      read: connection(
-        base,
-        readFileSync(file, 'utf8').trim(),
-        env.ALLOW_PRIVATE_HTTP === '1',
-      ),
+      read: connection(base, secret(file), env.ALLOW_PRIVATE_HTTP === '1'),
     };
   }
   const db = openDatabase();
-  const app = await application(db, origin, integration, env.PUBLIC_BACKDROPS);
+  const app = await application(
+    db,
+    origin,
+    integration,
+    env.PUBLIC_BACKDROPS,
+    mediaLibraries(env),
+  );
   app.addHook('onClose', async () => db.close());
   await app.listen({ host: '127.0.0.1', port });
   console.log('Lidseerr listening at', origin);

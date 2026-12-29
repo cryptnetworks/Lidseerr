@@ -1,7 +1,9 @@
+import { Discover, Libraries } from './Discover.tsx';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   MusicalNoteIcon,
+  HomeIcon,
   EyeIcon,
   EyeSlashIcon,
   ArrowRightEndOnRectangleIcon,
@@ -19,7 +21,7 @@ import {
   CheckCircleIcon,
 } from '@heroicons/react/24/outline';
 import { request } from './api.mts';
-import type { Session, User, Holds } from '../shared/contracts.mts';
+import type { Session, User, Holds, Source } from '../shared/contracts.mts';
 import './style.css';
 
 function Brand() {
@@ -581,6 +583,7 @@ function Connection({ session }: { session: Session }) {
         </button>
         <p role="status">{message}</p>
       </article>
+      <Libraries session={session} />
     </>
   );
 }
@@ -615,7 +618,11 @@ function Activity({ session }: { session: Session }) {
 function Shell({ session }: { session: Session }) {
   const admin = session.user.role === 'admin',
     staff = session.user.role !== 'listener';
+  const [source, select] = useState<Source>();
+  const [term, setTerm] = useState('');
+  const [visit, bump] = useState(0);
   const pages = [
+    { name: 'Discover', icon: HomeIcon, view: Discover },
     ...(staff
       ? [{ name: 'Import Assistance', icon: QueueListIcon, view: Imports }]
       : []),
@@ -655,12 +662,14 @@ function Shell({ session }: { session: Session }) {
   const filtered = pages.filter((p) =>
     p.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  function navigate(n: number) {
+  function navigate(n: number, music = '') {
+    setTerm(music);
+    bump((value) => value + 1);
     choose(n);
     expand(false);
     open(false);
     show(false);
-    search('');
+    search(music);
     window.scrollTo(0, 0);
   }
   useEffect(() => {
@@ -724,8 +733,9 @@ function Shell({ session }: { session: Session }) {
           <MagnifyingGlassIcon />
           <input
             type="search"
-            aria-label="Search pages"
-            placeholder="Search pages"
+            aria-label="Search artists, albums and pages"
+            maxLength={100}
+            placeholder="Search artists and albums"
             value={query}
             onChange={(e) => {
               search(e.target.value);
@@ -733,25 +743,27 @@ function Shell({ session }: { session: Session }) {
             }}
             onFocus={() => show(true)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && filtered.length)
-                navigate(pages.indexOf(filtered[0]));
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing)
+                navigate(0, query.trim());
             }}
           />
           {results && query.trim() && (
             <div className="popup">
-              {filtered.length ? (
-                filtered.map((p) => (
-                  <button
-                    key={p.name}
-                    onClick={() => navigate(pages.indexOf(p))}
-                  >
-                    <p.icon />
-                    {p.name}
-                  </button>
-                ))
-              ) : (
-                <p>No matching pages</p>
-              )}
+              <button onClick={() => navigate(0, query.trim())}>
+                <MagnifyingGlassIcon />
+                Search music for “{query.trim()}”
+              </button>
+              {filtered.length
+                ? filtered.map((p) => (
+                    <button
+                      key={p.name}
+                      onClick={() => navigate(pages.indexOf(p))}
+                    >
+                      <p.icon />
+                      {p.name}
+                    </button>
+                  ))
+                : null}
             </div>
           )}
         </div>
@@ -791,7 +803,14 @@ function Shell({ session }: { session: Session }) {
         </div>
       </header>
       <main>
-        <View session={session} />
+        <View
+          session={session}
+          key={visit}
+          source={source}
+          select={select}
+          term={term}
+          clear={() => navigate(0)}
+        />
       </main>
       <nav className="mobile">
         {pages.slice(0, 3).map(({ name, icon: Icon }, n) => (
