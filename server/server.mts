@@ -1,4 +1,4 @@
-import { artworkSources, loadArt } from './artwork.mts';
+import { artworkSources, loadArt, randomArtwork } from './artwork.mts';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -28,11 +28,13 @@ export function connection(address: string, key: string, http = false): Read {
   )
     throw Error('Invalid operator configuration');
   return async (route, params) => {
+    const catalog = route === 'artist';
     const art =
       /^mediacover\/(artist\/[1-9]\d{0,8}\/fanart|album\/[1-9]\d{0,8}\/cover)\.jpg$/.test(
         route,
       );
     if (
+      !catalog &&
       !art &&
       !/^(system\/status|rootfolder|qualityprofile|metadataprofile|queue|album\/\d+|track|trackfile|manualimport)$/.test(
         route,
@@ -43,7 +45,7 @@ export function connection(address: string, key: string, http = false): Read {
     endpoint.search = new URLSearchParams(params).toString();
     const response = await fetch(endpoint, {
       redirect: 'error',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(catalog ? 90000 : 10000),
       headers: { 'X-Api-Key': key },
     });
     if (!response.ok || !response.body) {
@@ -54,7 +56,7 @@ export function connection(address: string, key: string, http = false): Read {
     const chunks = [];
     for await (const chunk of response.body) {
       length += chunk.length;
-      if (length > 2_000_000) throw Error();
+      if (length > (catalog ? 64_000_000 : 2_000_000)) throw Error();
       chunks.push(chunk);
     }
     if (art)
@@ -129,7 +131,11 @@ export async function application(
     const bytes = readFileSync(new URL('../dist/' + file, import.meta.url));
     app.get(route, async (_, reply) => reply.type(type).send(bytes));
   }
-  const sources = artworkSources(publicBackdrops);
+  const automatic = publicBackdrops === 'random';
+  const rotation = automatic && lidarr ? randomArtwork(lidarr.read) : undefined;
+  const sources = automatic ? [] : artworkSources(publicBackdrops);
+  // Warm the cache without blocking the login form.
+  if (rotation) void rotation.list();
   let images: Buffer[] = [];
   const ready =
     lidarr && sources.length
@@ -138,6 +144,7 @@ export async function application(
         })
       : undefined;
   app.get('/api/v1/backdrops', async () => {
+    if (rotation) return { images: await rotation.list(), automatic: true };
     await ready;
     return images.map((_, i) => '/backdrops/' + i);
   });
@@ -145,9 +152,13 @@ export async function application(
     '/backdrops/:index',
     async (req, reply) => {
       const i = req.params.index;
-      if (!/^[0-7]$/.test(i) || !images[Number(i)])
-        return reply.code(404).send();
-      return reply.type('image/jpeg').send(images[Number(i)]);
+      const image = rotation
+        ? rotation.image(i)
+        : /^[0-7]$/.test(i)
+          ? images[Number(i)]
+          : undefined;
+      if (!image) return reply.code(404).send();
+      return reply.type('image/jpeg').send(image);
     },
   );
   app.get('/health', async () => ({ ok: !!db.prepare('SELECT 1').get() }));

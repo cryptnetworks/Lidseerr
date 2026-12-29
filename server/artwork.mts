@@ -40,3 +40,98 @@ export async function loadArt(read: Read, sources: string[]) {
   }
   return images;
 }
+
+function shuffle<T>(items: T[]) {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
+export function fanartIds(catalog: unknown) {
+  if (!Array.isArray(catalog)) throw Error('Invalid artist catalog');
+  const ids = new Set<number>();
+  for (const artist of catalog) {
+    if (
+      Number.isInteger(artist?.id) &&
+      artist.id > 0 &&
+      artist.id <= 999999999 &&
+      Array.isArray(artist.images) &&
+      artist.images.some(
+        (image: unknown) =>
+          typeof image === 'object' &&
+          image !== null &&
+          'coverType' in image &&
+          image.coverType === 'fanart',
+      )
+    )
+      ids.add(artist.id);
+  }
+  return [...ids];
+}
+
+// One shuffle per server. Neither artist IDs nor upstream image URLs reach the client.
+export function randomArtwork(read: Read, now = Date.now) {
+  let catalog: number[] = [],
+    remaining: number[] = [];
+  let nextCatalog = 0,
+    nextBatch = 0;
+  let current = new Map<string, Buffer>(),
+    previous = new Map<string, Buffer>();
+  let pending: Promise<void> | undefined;
+  async function refresh() {
+    if (now() >= nextCatalog) {
+      try {
+        const ids = fanartIds(await read('artist'));
+        const eligible = new Set(ids);
+        const known = new Set(catalog);
+        remaining = shuffle([
+          ...remaining.filter((id) => eligible.has(id)),
+          ...ids.filter((id) => !known.has(id)),
+        ]);
+        catalog = ids;
+        nextCatalog = now() + 3600000;
+        if (!ids.length) {
+          current.clear();
+          previous.clear();
+        }
+      } catch {
+        nextCatalog = now() + 300000;
+      }
+    }
+    if (!remaining.length) remaining = shuffle([...catalog]);
+    const batch = new Map<string, Buffer>();
+    for (
+      let attempts = 0;
+      remaining.length && attempts < 12 && batch.size < 8;
+      attempts++
+    ) {
+      const [image] = await loadArt(
+        read,
+        artworkSources('artist:' + remaining.pop()),
+      );
+      if (image && ![...batch.values()].some((other) => other.equals(image)))
+        batch.set('random-' + crypto.randomUUID(), image);
+    }
+    if (batch.size) {
+      previous = current;
+      current = batch;
+    }
+  }
+  return {
+    async list() {
+      if (!pending && now() >= nextBatch) {
+        pending = refresh().finally(() => {
+          nextBatch = now() + 42000;
+          pending = undefined;
+        });
+      }
+      await pending;
+      return shuffle([...current.keys()]).map((key) => '/backdrops/' + key);
+    },
+    image(key: string) {
+      return current.get(key) ?? previous.get(key);
+    },
+  };
+}

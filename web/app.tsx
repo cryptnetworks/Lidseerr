@@ -38,9 +38,37 @@ function Backdrops() {
   const [images, setImages] = useState<string[]>([]);
   const [active, select] = useState(0);
   useEffect(() => {
-    void request<string[]>('backdrops')
-      .then(setImages)
-      .catch(() => {});
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        if (document.hidden) {
+          timer = setTimeout(refresh, 6000);
+          return;
+        }
+        const result = await request<
+          string[] | { images: string[]; automatic: true }
+        >('backdrops');
+        const urls = Array.isArray(result) ? result : result.images;
+        if (stopped) return;
+        setImages(urls);
+        select(0);
+        if (
+          Array.isArray(result) ||
+          (urls.length > 0 &&
+            matchMedia('(prefers-reduced-motion: reduce)').matches)
+        )
+          return;
+      } catch {
+        // Keep any current artwork during temporary network failures.
+      }
+      if (!stopped) timer = setTimeout(refresh, 48000);
+    }
+    void refresh();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, []);
   useEffect(() => {
     if (
