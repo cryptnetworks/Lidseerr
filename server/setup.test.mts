@@ -407,3 +407,77 @@ test(
     ]);
   },
 );
+
+test('unchanged Lidarr saves retain the connection revision used for pending and queued approvals', async (t) => {
+  const { admin, selection, status, entries, db } = await fixture(t);
+  // A new profile ID with the same display name is a real policy change.
+  entries.qualityprofile = [
+    { id: 4, name: 'Lossless' },
+    { id: 6, name: 'Lossless' },
+  ];
+  entries.metadataprofile = [
+    { id: 5, name: 'Standard' },
+    { id: 7, name: 'Standard' },
+  ];
+  await admin.ok('setup/save', await selection('Lidarr'));
+  // Make an accidental Date.now() refresh visible even on a fast machine.
+  db.exec(`
+    UPDATE connections SET checked=checked-10000 WHERE source='Lidarr';
+    INSERT INTO album_snapshots(id,releaseGroup,artistMbid,artist,title,observed)
+      VALUES(1,'013e2ae3-f47d-4d8b-8af1-393d71907d66','c40572bd-f07d-4c76-821a-c1c4160a412b','Artist','Album',1);
+    INSERT INTO requests(id,releaseGroup,snapshotId,owner,created)
+      SELECT 1,releaseGroup,id,1,1 FROM album_snapshots WHERE id=1;
+    INSERT INTO request_context(requestId,scope,revision,type)
+      SELECT 1,scope,checked,'Album' FROM connections WHERE source='Lidarr';
+  `);
+  const revision = db
+    .prepare('SELECT revision FROM request_context WHERE requestId=1')
+    .get()!.revision;
+  const checked = () =>
+    db.prepare("SELECT checked FROM connections WHERE source='Lidarr'").get()!
+      .checked;
+  const original = entries['system/status'];
+  const upgraded = { appName: 'Lidarr', version: '3.1.6.5080' };
+  for (const state of ['pending', 'queued']) {
+    if (state === 'queued')
+      await admin.ok('requests/decide', {
+        id: '1',
+        decision: 'approved',
+        reason: '',
+      });
+    await admin.ok('setup/save', await selection('Lidarr'));
+    assert.equal(checked(), revision, state);
+    const current = await status();
+    for (const choice of [{ quality: '6' }, { metadata: '7' }, {}]) {
+      entries['system/status'] = Object.keys(choice).length
+        ? original
+        : upgraded;
+      const change = { ...(await selection('Lidarr')), ...choice };
+      assert.equal(
+        (await admin.call('setup/save', change)).statusCode,
+        409,
+        state,
+      );
+      assert.deepEqual(await status(), current);
+    }
+    entries['system/status'] = original;
+  }
+  db.exec(`
+    UPDATE requests SET processing='finished' WHERE id=1;
+    UPDATE jobs SET state='complete' WHERE requestId=1 AND kind='submit';
+  `);
+  entries['system/status'] = upgraded;
+  const updated: SetupStatus = await admin.ok('setup/save', {
+    ...(await selection('Lidarr')),
+    quality: '6',
+    metadata: '7',
+  });
+  const saved = updated.services.find((s) => s.name === 'Lidarr')!.verified!;
+  assert.equal(saved.version, upgraded.version);
+  assert.deepEqual(saved.selection, {
+    ...options,
+    quality: '6',
+    metadata: '7',
+  });
+  assert.notEqual(checked(), revision);
+});

@@ -286,15 +286,19 @@ function Service({
 }
 
 export function Setup({
+  initialSource,
   session,
   done,
 }: {
   session: Session;
   done: (invite: boolean) => void;
+  initialSource?: Source;
 }) {
   const [check, setCheck] = useState<Check>();
   const [state, set] = useState<SetupStatus>();
-  const [step, go] = useState(0);
+  const [step, go] = useState(
+    initialSource && initialSource !== 'Lidarr' ? 1 : 0,
+  );
   const [busy, working] = useState(false);
   const [error, warn] = useState('');
   const [selected, choose] = useState<Source>('Plex');
@@ -304,13 +308,15 @@ export function Setup({
       .then((result) => {
         set(result);
         choose(
-          result.services.find((s) => s.name !== 'Lidarr' && s.configured)
-            ?.name ?? 'Plex',
+          (initialSource !== 'Lidarr' ? initialSource : undefined) ??
+            result.services.find((s) => s.name !== 'Lidarr' && s.configured)
+              ?.name ??
+            'Plex',
         );
       })
       .catch(() => warn('Setup is unavailable.'));
   }
-  useEffect(load, [session]);
+  useEffect(load, [session, initialSource]);
   async function finish(invite: boolean) {
     if (!state) return;
     working(true);

@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { ApiError, body } from './auth.mts';
 import { digest, token, transaction } from './database.mts';
 import type { Library, MediaCandidate } from './media.mts';
+import { recordHealth } from './health.mts';
 import { inspectLidarr } from './lidarr-setup.mts';
 import type { Read } from './service.mts';
 import type {
@@ -110,6 +111,7 @@ export function setupRegistry(
       );
     }
   }
+  const pending = new Set<Source>();
   function register(
     app: FastifyInstance,
     authorize: (
@@ -128,7 +130,6 @@ export function setupRegistry(
         options: Inspection;
       }
     >();
-    const pending = new Set<Source>();
     function nameOf(value: string) {
       const name = names.find((n) => n === value);
       if (!name) throw new ApiError(400, 'Unknown service.');
@@ -244,20 +245,40 @@ export function setupRegistry(
           }
         }
         const state = commit(req, revision, 'configure-' + name, () => {
-          if (name === 'Lidarr')
+          // Existing requests are bound to this revision. Record a fresh
+          // health check separately when re-saving the same target.
+          const previous = saved(name);
+          let checked = Math.max(Date.now(), (previous?.checked ?? 0) + 1);
+          if (name === 'Lidarr') {
+            const old = submissionConfig();
+            if (
+              old &&
+              old.root === Number(root) &&
+              old.quality === Number(quality) &&
+              old.metadata === Number(metadata) &&
+              previous?.version === options.version
+            )
+              checked = old.revision;
+            else if (
+              previous &&
+              db
+                .prepare(
+                  `SELECT 1 FROM requests WHERE decision='pending' OR processing='queued' UNION ALL SELECT 1 FROM jobs WHERE kind='submit' AND state IN ('queued','leased') LIMIT 1`,
+                )
+                .get()
+            )
+              throw new ApiError(
+                409,
+                'Resolve pending requests and queued submissions before changing Lidarr profiles.',
+              );
             db.prepare(
               'UPDATE settings SET rootFolderId=?,qualityProfileId=?,metadataProfileId=? WHERE id=1',
             ).run(Number(root), Number(quality), Number(metadata));
+          }
+          recordHealth(db, name, scope(name)!, options.version);
           db.prepare(
             'INSERT OR REPLACE INTO connections(source,scope,version,library,summary,checked) VALUES(?,?,?,?,?,?)',
-          ).run(
-            name,
-            scope(name)!,
-            options.version,
-            library,
-            summary,
-            Date.now(),
-          );
+          ).run(name, scope(name)!, options.version, library, summary, checked);
         });
         tests.delete(data.check);
         if (active) replaceLibrary(active);
@@ -295,5 +316,14 @@ export function setupRegistry(
       return;
     return { ...settings, scope: row.scope, revision: row.checked };
   }
-  return { libraries, register, metadataProfile, submissionConfig };
+  return {
+    libraries,
+    register,
+    metadataProfile,
+    submissionConfig,
+    status,
+    scope,
+    candidate,
+    pending,
+  };
 }

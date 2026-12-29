@@ -629,9 +629,9 @@ function Policy({ session, accountsChanged }: PolicyProps) {
           <article>
             <h2>Rolling seven-day limit</h2>
             <p>
-              Set a limit for each member. Leave it blank for unlimited requests
-              or use zero to pause new requests. Existing requests can still be
-              followed.
+              Set the default for members without a personal limit in People.
+              Leave it blank for unlimited requests or use zero to pause new
+              requests. Existing requests can still be followed.
             </p>
             <form
               className="row"
@@ -650,7 +650,7 @@ function Policy({ session, accountsChanged }: PolicyProps) {
               }}
             >
               <label>
-                Requests per member
+                Default requests per member
                 <input
                   key={String(data.limit)}
                   defaultValue={data.limit ?? ''}

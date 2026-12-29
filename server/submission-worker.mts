@@ -292,7 +292,7 @@ export async function submitNext(
         notifyProgress(db, job.requestId, 'finished', now);
     }
     db.prepare(
-      "INSERT INTO events VALUES(?,?,'worker','album-submission',?)",
+      "INSERT INTO events VALUES(?,?,'@worker','album-submission',?)",
     ).run('request:' + job.requestId, now, outcome);
     return outcome;
   });

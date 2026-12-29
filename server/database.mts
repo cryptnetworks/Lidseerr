@@ -1,3 +1,4 @@
+import { createMemberPolicyTables } from './member-policy.mts';
 import { createNotificationTables } from './notifications.mts';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { homedir } from 'node:os';
@@ -114,13 +115,29 @@ function createRequestStorage(db: DatabaseSync) {
   `);
 }
 
+function createAdministration(db: DatabaseSync) {
+  createMemberPolicyTables(db);
+  db.exec(`
+    CREATE TABLE service_health(
+      source TEXT PRIMARY KEY CHECK(source IN ('Lidarr','Plex','Jellyfin','Navidrome')),
+      scope TEXT NOT NULL,
+      slot TEXT NOT NULL DEFAULT 'A' CHECK(slot IN ('A','B')),
+      version TEXT,
+      checked INTEGER NOT NULL,
+      healthy INTEGER NOT NULL CHECK(healthy IN (0,1))
+    ) STRICT;
+    PRAGMA user_version=6;
+  `);
+}
+
 export function migrate(db: DatabaseSync, setupCode?: string) {
   db.exec(
     'PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;',
   );
   transaction(db, () => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (version === 5) return;
+    if (version === 6) return;
+    if (version === 5) return createAdministration(db);
     if (version === 0 && setupCode) createAccounts(db, setupCode);
     else if (version !== 1 && version !== 2 && version !== 3 && version !== 4)
       throw Error('Unsupported or uninitialized database');
@@ -182,7 +199,7 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
     CREATE INDEX progress_due ON request_progress(due);
     `);
     createNotificationTables(db);
-    db.exec('PRAGMA user_version=5');
+    createAdministration(db);
   });
 }
 export function initialized(db: DatabaseSync) {

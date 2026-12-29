@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { lookup, lookupArtist, validSearch } from './lookup.mts';
 import { albumStatus } from './album-status.mts';
-import type { Music, Shelf } from '../shared/contracts.mts';
+import type { Music, Shelf, Source } from '../shared/contracts.mts';
 import type { Read } from './service.mts';
 import { ApiError, body } from './auth.mts';
 import {
@@ -82,7 +82,7 @@ function artistRow(r: Record<string, unknown>) {
 }
 
 // Retain only presentation fields. Share a single catalog fetch with the login shuffle.
-export function lidarrCatalog(read: Read) {
+export function lidarrCatalog(read: Read, onRefresh?: () => void) {
   let byIdentity = new Map<string, ReturnType<typeof artistRow>>();
   let until = 0,
     pending: Promise<ReturnType<typeof artistRow>[]> | undefined;
@@ -104,6 +104,7 @@ export function lidarrCatalog(read: Read) {
           }
           for (const id of duplicates) byIdentity.delete(id);
           until = Date.now() + 3600000;
+          onRefresh?.();
           return artists;
         })
         .catch(() => {
@@ -321,6 +322,7 @@ export function registerDiscover(
     }
     return { shelves: await source.browse(q, artist?.id ?? '') };
   }
+  const lastRead = new Map<Source, number>();
   async function browse(source: Library, q: string, artist?: Music) {
     const key = JSON.stringify([source.name, q, artist?.id]);
     const prior = cache.get(key);
@@ -331,6 +333,8 @@ export function registerDiscover(
     if (cache.size > 64) cache.delete(cache.keys().next().value!);
     try {
       const feed = await result;
+      if (!q && !artist && libraries.includes(source))
+        lastRead.set(source.name, Date.now());
       entry.until = Date.now() + (q ? 60000 : 300000);
       if (feed.lookupUnavailable && cache.get(key) === entry) cache.delete(key);
       return feed;
@@ -519,11 +523,12 @@ export function registerDiscover(
       library,
     ].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
     sources = libraries.map((l) => l.name);
+    lastRead.delete(library.name);
     cache.clear();
     covers.clear();
     artists.clear();
     albums.clear();
     images.clear();
   }
-  return { replaceLibrary, resolveAlbum, bounded };
+  return { replaceLibrary, resolveAlbum, bounded, lastRead };
 }

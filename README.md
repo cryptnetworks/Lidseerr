@@ -2,7 +2,7 @@
 
 A self-hosted music request application for Lidarr, inspired by [Seerr](https://docs.seerr.dev/).
 
-**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Search Lidarr for artists and albums beyond the library, open a discography and [check which tracks have files](docs/media-libraries.md#verify-an-album-in-lidarr). Local accounts, invitations, roles, a four-service setup wizard, Import Assistance and an activity log are included. Listeners can [request albums and EPs, follow requests and track decisions](docs/requests.md). Staff review requests and monitor approved deliveries. **Lidarr writes are off by default.** Lidseerr tracks queue activity and verified track files, links matching holds to Import Assistance and sends [in-app notifications](docs/notifications.md). Private Discord staff alerts are optional and disabled by default. Playback remains outside the app.
+**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Search Lidarr for artists and albums beyond the library, open a discography and [check which tracks have files](docs/media-libraries.md#verify-an-album-in-lidarr). Local accounts, invitations, roles, a four-service setup wizard, Import Assistance, [member policies and service health](docs/administration.md) and [filtered audit history](docs/audit.md) are included. Listeners can [request albums and EPs, follow requests and track decisions](docs/requests.md). Staff review requests and monitor approved deliveries. **Lidarr writes are off by default.** Lidseerr tracks queue activity and verified track files, links matching holds to Import Assistance and sends [in-app notifications](docs/notifications.md). Private Discord staff alerts are optional and disabled by default. Playback remains outside the app.
 
 ## Run locally
 
@@ -25,7 +25,8 @@ Use **People** to generate a one-use invitation, share the code privately and ha
 | Access | Capabilities |
 | --- | --- |
 | Listener | Browse and search, open albums and discographies, check Lidarr file coverage, request or follow music, view personal history and change own password. No import diagnostics or staff data. |
-| Moderator | Listener access plus request review, delivery status and read-only Import Assistance. |
+| Trusted listener | Listener access with an explicit automatic approval grant. Quotas still apply. |
+| Moderator | Listener access plus request review, delivery status, aggregate service health and read-only Import Assistance. |
 | Administrator | Moderator access plus import scans, service setup, accounts, invitations, request limits, auto-approval grants and activity. |
 
 Changing a password revokes other sessions. Sessions expire after 30 minutes idle or seven days absolute. If locked out, follow the [offline administrator recovery procedure](docs/authentication.md). Recovery signs out everyone and revokes outstanding invitations. Keep a second trusted administrator and protected backups. Do not use this development build for public deployment.
@@ -34,7 +35,7 @@ Changing a password revokes other sessions. Sessions expire after 30 minutes idl
 
 [Connect Plex, Jellyfin or Navidrome](docs/media-libraries.md) using server-side files. Use only libraries intended for **every signed-in user**. A connected media server does not provide login or playback.
 
-**Upgrading from schemas 1–4** requires a backup of the private data directory before starting. The first startup migrates SQLite to schema 5. Existing setup choices, auto-approval grants, holds and request history are preserved. Back up before starting and review pending deliveries before enabling writes. Reconfirm account-wide sharing for Navidrome if previously configured without a library ID. See [storage, rollback and worker readiness](docs/storage.md).
+**Upgrading from schemas 1–5** requires a backup of the private data directory before starting. The first startup migrates SQLite to schema 6. Hourly housekeeping now expires automated check events after 30 days and other audit events after 90 days. Existing setup choices, auto-approval grants, holds and request history are preserved. Back up before starting and review pending deliveries before enabling writes. Reconfirm account-wide sharing for Navidrome if previously configured without a library ID. See [storage, rollback and worker readiness](docs/storage.md).
 
 | Variable | Purpose |
 | --- | --- |
@@ -42,6 +43,7 @@ Changing a password revokes other sessions. Sessions expire after 30 minutes idl
 | PORT | Loopback port, default 5056. |
 | PUBLIC_ORIGIN | Exact origin without a trailing slash. Defaults to loopback HTTP. For an HTTPS reverse proxy on the same host, use the public HTTPS origin, preserve its Host and keep the upstream private. |
 | LIDARR_URL | Optional operator-supplied Lidarr address. See the [integration guide](docs/import-assistance.md). |
+| Optional service-specific `*_KEY_FILE_B` | Second operator-provisioned path for [validated key rotation](docs/administration.md#rotate-a-music-service-credential). Leave unset for single-file operation. |
 | LIDARR_KEY_FILE | Optional owner-only file containing the API key. Required when configuring Lidarr. |
 | DISCORD_WEBHOOK_FILE | Optional absolute path to an owner-only [staff webhook file](docs/notifications.md). Enabling staff alerts also requires an administrator action. |
 | LIDARR_SUBMISSION_URL | Leave unset for read-only access. An exact match with LIDARR_URL enables [album-only delivery](docs/requests.md#operator-safeguards) and can release queued approvals. |

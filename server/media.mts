@@ -300,7 +300,14 @@ function versionNumber(raw: unknown) {
   return parsed[1];
 }
 
-function candidate(
+export function mediaScope(name: Provider, address: string) {
+  const base = new URL(address.replace(/\/?$/, '/'));
+  return createHash('sha256')
+    .update(JSON.stringify([name, base.href]))
+    .digest('hex');
+}
+
+export function candidate(
   name: Provider,
   url: string,
   key: string,
@@ -310,9 +317,7 @@ function candidate(
   const { base, get } = client(name, url, key, http);
   const defaultId = libraryId(name, section);
   if (section && !defaultId) throw Error('Invalid library ID for ' + name);
-  const scope = createHash('sha256')
-    .update(JSON.stringify([name, base.href]))
-    .digest('hex');
+  const scope = mediaScope(name, base.href);
   async function inspect() {
     const libraries: Choice[] = [];
     const seen = new Set<string>();
@@ -398,7 +403,10 @@ function candidate(
   };
 }
 
-export function mediaCandidates(env: NodeJS.ProcessEnv): MediaCandidate[] {
+export function mediaCandidates(
+  env: NodeJS.ProcessEnv,
+  create: typeof candidateFromFile = candidateFromFile,
+): MediaCandidate[] {
   const result: MediaCandidate[] = [];
   for (const name of ['Plex', 'Jellyfin', 'Navidrome'] as const) {
     const prefix = name.toUpperCase();
@@ -409,14 +417,24 @@ export function mediaCandidates(env: NodeJS.ProcessEnv): MediaCandidate[] {
     if (!url && !file && !section) continue;
     if (!url || !file) throw Error('Provide URL and key file for ' + name);
     result.push(
-      candidate(
+      create(
         name,
         url,
-        secret(file),
+        file,
         section,
         env[prefix + '_ALLOW_PRIVATE_HTTP'] === '1',
       ),
     );
   }
   return result;
+}
+
+function candidateFromFile(
+  name: Provider,
+  url: string,
+  file: string,
+  section: string,
+  http: boolean,
+) {
+  return candidate(name, url, secret(file), section, http);
 }

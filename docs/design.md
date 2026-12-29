@@ -5,6 +5,8 @@
 | Primary user          | A listener with access to a shared music library                                                     |
 | First end-to-end goal | Request one album and verify its import without changing other albums                                |
 
+The [administration guide](administration.md) covers member presets, per-account limits, integration checks and [audit history](audit.md).
+
 ## One album from invitation to import (#1)
 
 This is the release target. [Requests and moderation](requests.md) work with Lidarr writes disabled. The monitor can track an approved request through manual import while submission stays paused. A live end-to-end import still requires verification in an isolated library.

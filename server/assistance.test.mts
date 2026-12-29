@@ -101,7 +101,7 @@ test('queue disappearance, partial coverage and wrong edition cannot clear a hol
   assert.equal(resumed.list()[0].finding, 'imported');
   assert.equal(
     db.prepare("select * from events where outcome='imported'").all().length,
-    1,
+    2,
   );
   db.close();
 });

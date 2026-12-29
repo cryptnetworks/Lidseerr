@@ -78,7 +78,7 @@ export function assistance(
   function save(fingerprint: string, h: Hold, action: string) {
     const outer = db.isTransaction;
     const changed =
-      actor !== 'worker' || stored(fingerprint)?.finding !== h.finding;
+      actor !== '@worker' || stored(fingerprint)?.finding !== h.finding;
     if (!outer) db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare(
@@ -299,7 +299,10 @@ export function assistance(
       .get(scope, key);
     if (!stored) return false;
     const hold = JSON.parse(String(stored.data)) as Hold;
-    if (hold.finding === 'imported') return true;
+    if (hold.finding === 'imported') {
+      event(key, 'recheck', 'imported');
+      return true;
+    }
     try {
       const q = await queue();
       const item = q.records.find((x) => fingerprint(x) === stored.fingerprint);

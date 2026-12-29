@@ -1,6 +1,8 @@
+import type { HealthStatus } from '../shared/contracts.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { token, transaction } from './database.mts';
+import { pruneEvents } from './audit.mts';
 
 type Kind = 'maintenance' | 'submit' | 'reconcile' | 'notify';
 type Lease = {
@@ -105,6 +107,7 @@ export async function runOne(
 
 function maintenance(db: DatabaseSync, now: number) {
   transaction(db, () => {
+    pruneEvents(db, now);
     db.prepare('DELETE FROM sessions WHERE active<=? OR created<=?').run(
       now - hour / 2,
       now - 168 * hour,
@@ -117,6 +120,17 @@ function maintenance(db: DatabaseSync, now: number) {
       "DELETE FROM jobs WHERE kind='maintenance' AND state='complete' AND due<?",
     ).run(now - 24 * hour);
   });
+}
+
+export function jobCounts(db: DatabaseSync) {
+  return db
+    .prepare(
+      `SELECT count(*) FILTER (WHERE state='queued') AS queued,
+      count(*) FILTER (WHERE state='leased') AS leased,
+      count(*) FILTER (WHERE state='failed') AS failed,
+      count(*) FILTER (WHERE state='review') AS review FROM jobs`,
+    )
+    .get() as HealthStatus['jobs'];
 }
 
 export function registerJobs(
@@ -150,14 +164,7 @@ export function registerJobs(
   });
   app.get('/api/v1/jobs', async (req) => {
     requireAdmin(req);
-    const counts = db
-      .prepare(
-        `SELECT count(*) FILTER (WHERE state='queued') AS queued,
-      count(*) FILTER (WHERE state='leased') AS leased,
-      count(*) FILTER (WHERE state='failed') AS failed,
-      count(*) FILTER (WHERE state='review') AS review FROM jobs`,
-      )
-      .get();
-    return { ready: ready(), ...counts };
+    return { ready: ready(), ...jobCounts(db) };
   });
+  return ready;
 }

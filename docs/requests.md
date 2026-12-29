@@ -13,7 +13,22 @@
 
 - **Review queue** shows the requester, album, artist, release group and observation time to moderators and administrators. Confirm approval or give a reason for declining. Notes are visible to the requester and followers. Omit private or technical details. A changed destination or saved Lidarr configuration prevents approval of a stale request. Decline it with an explanation and request the album again after checking setup.
 - **Delivery** lists approved requests, including paused and held work. A successful album search shows **Submitted to Lidarr**. A verified existing import can finish the request without a search. Search success alone does not establish a download, import or playable album. See [progress checks](#progress-checks) and [notifications](notifications.md).
-- **Request policy** requires administrator access. Changes require a sign-in within five minutes. A blank limit allows unlimited requests by default. Set 0 to stop new requests or 1–1000 for a rolling seven-day allowance per account. Declined, withdrawn and automatically approved requests count until they age out. Auto-approval starts off for every account, including staff. Changing a grant ends that user's sessions. Disabling an account removes its grant.
+
+## Request limits and approval
+
+Administrators can set the default allowance in **My Requests → Request policy**. Leave it blank for unlimited requests, set it to 0 to pause new requests or enter 1–1000 for a rolling seven-day allowance. Changes require signing in within the last five minutes.
+
+Use **People → Edit access → 7-day request limit** to choose an allowance for another member.
+
+| Choice | Effect |
+| --- | --- |
+| Use default | Follows the current installation limit and any future changes. |
+| Unlimited | Allows unlimited requests even when the default is zero. |
+| Custom limit | Sets a fixed allowance from 0 to 1000. Zero pauses new requests for this member. |
+
+Declined, withdrawn and automatically approved requests count until they age out. Following an existing request is free even at zero remaining allowance. Changing the limit preserves the last seven days of usage.
+
+Automatic approval starts off for every role. The [Trusted listener preset](authentication.md#manage-people) explicitly enables it. Eligibility checks, duplicate detection and the member’s limit still apply. Removing a grant moves queued requests that relied on it to staff review. Losing staff privileges likewise suspends queued requests that relied on that member’s manual approval. Disabling a member also suspends their own queued requests. Re-enabling a member does not resume these requests or restore their approval grant.
 
 ## Operator safeguards
 
@@ -51,5 +66,7 @@ Routes under `/api/v1/requests` use the existing session. POSTs require the conf
 | Staff | POST /decide | Supply id, decision (approved or declined) and reason, up to 240 characters. |
 | Administrator | GET /policy | Enabled accounts, grants and limit |
 | Recently signed-in administrator | POST /quota or /auto | Supply limit, or userId and enabled (0 or 1). |
+
+The separate administrator endpoint `GET /api/v1/access` returns the default limit, pending invitations and per-member settings. To edit another account, send `POST /api/v1/member/policy` with string fields `id`, `role`, `enabled`, `automatic`, `limit` and `revision`. Use the role `listener`, `moderator` or `admin`, flags `0` or `1` and a limit of `inherit`, `unlimited` or a decimal integer from 0 to 1000. Send the member’s latest revision. On HTTP 409, reload the member and review the changes again. Enabling or disabling requires the saved role and limit with `automatic` set to `0`.
 
 Run `pnpm verify` for local coverage. See the [disposable UI preview](frontend-reuse.md#desktop-and-mobile-preview), [isolated request lab](../probes/lidarr/README.md#request-workflow) and [backup and rollback guide](storage.md).

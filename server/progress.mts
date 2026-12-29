@@ -146,7 +146,7 @@ async function observe(
   loadQueue: () => Promise<Queue>,
 ): Promise<Observation> {
   const finished = item.processing === 'finished';
-  const service = assistance(db, read, base, 'worker');
+  const service = assistance(db, read, base, '@worker');
   const albums = rows(await read('album', { foreignAlbumId: item.groupId }));
   requireEvidence(albums.length <= 1);
   const album = albums[0];
@@ -237,7 +237,7 @@ async function observe(
       finding: 'unknown',
       guidance: 'Inspect the import in Lidarr.',
     };
-    const inspector = assistance(db, snapshot, base, 'worker');
+    const inspector = assistance(db, snapshot, base, '@worker');
     let hold: Hold;
     try {
       hold = await inspector.inspect(draft, q, row, album);
@@ -395,13 +395,13 @@ export function progressMonitor(
         db,
         lidarr.read,
         lidarr.base,
-        'worker',
+        '@worker',
       ).queue());
     };
   }
   async function check(
     id: number,
-    actor = 'worker',
+    actor = '@worker',
     authorize?: () => void,
     queue = queueReader(),
   ) {
@@ -475,7 +475,7 @@ export function progressMonitor(
       .all(now);
     const queue = queueReader();
     for (const row of due)
-      await check(Number(row.id), 'worker', undefined, queue);
+      await check(Number(row.id), '@worker', undefined, queue);
   }
   return { check, poll };
 }

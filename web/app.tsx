@@ -1,3 +1,6 @@
+import { Members } from './Members.tsx';
+import { Activity } from './Activity.tsx';
+import { Health } from './Health.tsx';
 import { Imports } from './Imports.tsx';
 import { Notifications, useInbox } from './Notifications.tsx';
 import { Setup } from './Setup.tsx';
@@ -22,9 +25,10 @@ import {
   ArrowRightStartOnRectangleIcon,
   ClockIcon,
   SignalIcon,
+  ServerStackIcon,
 } from '@heroicons/react/24/outline';
 import { request } from './api.mts';
-import type { Session, User, Source } from '../shared/contracts.mts';
+import type { Session, Source } from '../shared/contracts.mts';
 import './style.css';
 
 function Brand() {
@@ -244,109 +248,6 @@ function Login({ setup }: { setup: boolean }) {
     </main>
   );
 }
-type Access = {
-  members: (User & { enabled: number })[];
-  invites: { id: number; expires: number }[];
-};
-function Members({ session }: { session: Session }) {
-  const [data, set] = useState<Access>(),
-    [code, reveal] = useState('');
-  const { busy, message, run } = useAction();
-  function update(action?: string, values?: Record<string, string>) {
-    return run(async () => {
-      if (action) {
-        const result = await request<{ code?: string }>(
-          action,
-          session,
-          values,
-        );
-        reveal(result.code ?? '');
-      }
-      set(await request<Access>('access', session));
-    });
-  }
-  useEffect(() => {
-    void update();
-  }, []);
-  return (
-    <>
-      <section>
-        <div>
-          <h1>People</h1>
-          <p>New members join as listeners. Changing access signs them out.</p>
-        </div>
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={() => update('invite', {})}
-        >
-          Create invitation
-        </button>
-      </section>
-      <p role="alert">{message}</p>
-      {code && (
-        <article>
-          Share this code privately. It expires in 24 hours and is shown only
-          once.<code>{code}</code>
-          <button onClick={() => reveal('')}>Hide code</button>
-        </article>
-      )}
-      {data?.invites.map((i) => (
-        <article className="row" key={i.id}>
-          <p>
-            Invitation #{i.id} · expires {new Date(i.expires).toLocaleString()}
-          </p>
-          <button
-            disabled={busy}
-            onClick={() => update('revoke', { id: String(i.id) })}
-          >
-            Revoke
-          </button>
-        </article>
-      ))}
-      {data?.members.map((m) => (
-        <article key={m.id}>
-          <h2>{m.username}</h2>
-          {m.id === session.user.id ? (
-            <p>Administrator · You</p>
-          ) : (
-            <form
-              className="row"
-              onSubmit={(e) => {
-                const fields = submit(e);
-                if (
-                  confirm(
-                    'Apply these permissions and revoke active sessions for ' +
-                      m.username +
-                      '?',
-                  )
-                )
-                  void update('member', { ...fields, id: String(m.id) });
-              }}
-            >
-              <label>
-                Role
-                <select name="role" defaultValue={m.role}>
-                  <option value="listener">Listener</option>
-                  <option value="moderator">Moderator</option>
-                  <option value="admin">Administrator</option>
-                </select>
-              </label>
-              <label>
-                Access
-                <select name="enabled" defaultValue={m.enabled}>
-                  <option value="1">Enabled</option>
-                  <option value="0">Disabled</option>
-                </select>
-              </label>
-              <button disabled={busy}>Save access</button>
-            </form>
-          )}
-        </article>
-      ))}
-    </>
-  );
-}
 function Account({ session }: { session: Session }) {
   const { busy, message, run } = useAction();
   return (
@@ -397,40 +298,13 @@ function Account({ session }: { session: Session }) {
     </>
   );
 }
-function Activity({ session }: { session: Session }) {
-  const [rows, set] = useState<
-    { actor: string; action: string; outcome: string; time: number }[]
-  >([]);
-  const { message, run } = useAction();
-  useEffect(() => {
-    void run(async () => set(await request('events', session)));
-  }, []);
-  return (
-    <>
-      <h1>Activity</h1>
-      <p role="status">
-        {message || 'Most recent 50 access and import events'}
-      </p>
-      <article>
-        {rows.map((r, i) => (
-          <div className="event" key={i}>
-            <b>{r.actor}</b>
-            <span>
-              {r.action} · {r.outcome}
-            </span>
-            <time>{new Date(r.time).toLocaleString()}</time>
-          </div>
-        ))}
-      </article>
-    </>
-  );
-}
 function Shell({ session }: { session: Session }) {
   const admin = session.user.role === 'admin',
     staff = session.user.role !== 'listener';
   const [source, select] = useState<Source>();
   const [term, setTerm] = useState('');
   const [visit, bump] = useState(0);
+  const [setupSource, configure] = useState<Source>();
   const [linkedRequest, link] = useState<number>();
   const inbox = useInbox(session);
   const unread = inbox.data?.unread ?? 0;
@@ -438,7 +312,10 @@ function Shell({ session }: { session: Session }) {
     { name: 'Discover', icon: HomeIcon, view: Discover },
     { name: 'My Requests', icon: InboxIcon, view: Requests },
     ...(staff
-      ? [{ name: 'Import Assistance', icon: QueueListIcon, view: Imports }]
+      ? [
+          { name: 'Import Assistance', icon: QueueListIcon, view: Imports },
+          { name: 'Service health', icon: ServerStackIcon, view: Health },
+        ]
       : []),
     { name: 'Notifications', icon: BellIcon, view: Notifications },
     ...(admin
@@ -488,6 +365,7 @@ function Shell({ session }: { session: Session }) {
   );
   function navigate(n: number, music = '', requestId?: number) {
     if (pages[n].view === Notifications) inbox.reload();
+    configure(undefined);
     link(requestId);
     setTerm(music);
     bump((value) => value + 1);
@@ -660,6 +538,13 @@ function Shell({ session }: { session: Session }) {
           accountsChanged={reloadAccounts}
           inbox={inbox}
           linkedRequest={linkedRequest}
+          initialSource={setupSource}
+          configure={(service: Source) => {
+            if (admin) {
+              navigate(pages.findIndex((p) => p.view === Setup));
+              configure(service);
+            }
+          }}
           openImports={(id?: number) => {
             if (staff)
               navigate(

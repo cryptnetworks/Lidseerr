@@ -171,3 +171,23 @@ export type RequestPolicy = {
   limit: number | null;
   members: { id: number; username: string; automatic: boolean }[];
 };
+
+export type HealthStatus = {
+  revision: number;
+  ready: boolean;
+  writes: boolean;
+  jobs: { queued: number; leased: number; failed: number; review: number };
+  deliveries: { pending: number; failed: number; uncertain: number };
+  progress: { checked: number | null; failed: number };
+  services: {
+    name: Source;
+    configured: boolean;
+    active: boolean;
+    version?: string;
+    checked?: number;
+    healthy?: boolean;
+    catalog?: number;
+    slot?: 'A' | 'B';
+    alternate?: boolean;
+  }[];
+};

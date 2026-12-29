@@ -14,6 +14,7 @@ import { ApiError, body, deny } from './auth.mts';
 import { transaction } from './database.mts';
 import { notifyDecision } from './notifications.mts';
 import { progressFor } from './progress.mts';
+import { editMember, parseLimit, weeklyLimit } from './member-policy.mts';
 import { enqueue } from './jobs.mts';
 
 type Destination = { scope: string; revision: number };
@@ -111,13 +112,8 @@ export function registerRequests(
     );
   }
 
-  function weeklyLimit() {
-    return db.prepare('SELECT weeklyLimit FROM settings WHERE id=1').get()!
-      .weeklyLimit as number | null;
-  }
-
   function quota(actor: User): Quota {
-    const max = weeklyLimit();
+    const max = weeklyLimit(db, actor.id);
     const count = db
       .prepare('SELECT count(*) AS n FROM requests WHERE owner=? AND created>?')
       .get(actor.id, Date.now() - week)!.n as number;
@@ -408,7 +404,7 @@ export function registerRequests(
       )
       .all() as { id: number; username: string; automatic: number }[];
     return {
-      limit: weeklyLimit(),
+      limit: weeklyLimit(db),
       members: members.map(({ id, username, automatic }) => ({
         id,
         username,
@@ -425,10 +421,8 @@ export function registerRequests(
     transaction(db, () => {
       const actor = authorize(req, 'recent');
       const { limit } = body(req, 'limit');
-      if (limit !== '' && !/^(0|[1-9]\d{0,2}|1000)$/.test(limit))
-        throw new ApiError(400, 'Enter 0–1000, or leave blank for unlimited.');
       db.prepare('UPDATE settings SET weeklyLimit=? WHERE id=1').run(
-        limit === '' ? null : Number(limit),
+        limit === '' ? null : parseLimit(limit),
       );
       audit(actor, 'requests', 'request-quota', limit || 'unlimited');
       return policy();
@@ -438,25 +432,10 @@ export function registerRequests(
     transaction(db, () => {
       const actor = authorize(req, 'recent');
       const { userId, enabled } = body(req, 'userId', 'enabled');
-      const id = positive(userId);
-      if (enabled !== '0' && enabled !== '1')
-        throw new ApiError(400, 'Invalid grant.');
-      if (!db.prepare('SELECT 1 FROM users WHERE id=? AND enabled=1').get(id))
-        deny();
-      const change =
-        enabled === '1'
-          ? db.prepare(
-              'INSERT INTO auto_approval(userId) VALUES(?) ON CONFLICT(userId) DO NOTHING',
-            )
-          : db.prepare('DELETE FROM auto_approval WHERE userId=?');
-      if (change.run(id).changes) {
-        db.prepare('DELETE FROM sessions WHERE userId=?').run(id);
-        audit(
-          actor,
-          'user:' + id,
-          enabled === '1' ? 'request-grant-auto' : 'request-revoke-auto',
-        );
-      }
+      editMember(db, actor, 'auto', {
+        id: String(positive(userId)),
+        automatic: enabled,
+      });
       return policy();
     }),
   );

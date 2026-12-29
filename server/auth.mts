@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { digest, initialized, token, transaction } from './database.mts';
 
+import { editMember, listMembers, weeklyLimit } from './member-policy.mts';
 import type { Role } from '../shared/contracts.mts';
 type Member = { id: number; username: string; role: Role; created: number };
 const day = 86400000;
@@ -223,7 +224,11 @@ export function accounts(
     if (!limit.isAllowed && limit.isExceeded)
       throw new ApiError(429, 'Too many attempts. Try again in a minute.');
     const account = db
-      .prepare('SELECT * FROM users WHERE enabled=1 AND username=?')
+      .prepare(
+        `SELECT u.id,u.password,u.role,coalesce(p.revision,0) AS revision
+          FROM users u LEFT JOIN member_policy p ON p.userId=u.id
+          WHERE u.enabled=1 AND u.username=?`,
+      )
       .get(username);
     await verify(password, account?.password as string | undefined);
     return transaction(db, () => {
@@ -231,9 +236,10 @@ export function accounts(
         !account ||
         !db
           .prepare(
-            'SELECT 1 FROM users WHERE id=? AND enabled=1 AND password=? AND role=?',
+            `SELECT 1 FROM users u LEFT JOIN member_policy p ON p.userId=u.id
+            WHERE u.id=? AND u.enabled=1 AND u.password=? AND u.role=? AND coalesce(p.revision,0)=?`,
           )
-          .get(account.id, account.password, account.role)
+          .get(account.id, account.password, account.role, account.revision)
       )
         deny();
       return start(req, reply, Number(account.id));
@@ -270,9 +276,8 @@ export function accounts(
   app.get('/api/v1/access', async (req) => {
     requireUser(req, 'admin');
     return {
-      members: db
-        .prepare('SELECT id,username,role,enabled FROM users ORDER BY id')
-        .all(),
+      limit: weeklyLimit(db),
+      members: listMembers(db),
       invites: db
         .prepare(
           'SELECT id,expires FROM invitations WHERE issuer IS NOT NULL AND expires>?',
@@ -308,32 +313,23 @@ export function accounts(
     });
     return { ok: true };
   });
-  app.post('/api/v1/member', async (req) => {
-    const user = requireUser(req, 'recent'),
-      { id, role, enabled } = body(req, 'id', 'role', 'enabled');
-    if (
-      !/^[1-9]\d*$/.test(id) ||
-      !Number.isSafeInteger(Number(id)) ||
-      Number(id) === user.id ||
-      !['admin', 'moderator', 'listener'].includes(role) ||
-      !['0', '1'].includes(enabled)
-    )
-      deny();
-    transaction(db, () => {
-      if (
-        !db
-          .prepare('UPDATE users SET role=?,enabled=? WHERE id=? AND id<>?')
-          .run(role, Number(enabled), Number(id), user.id).changes
-      )
-        deny();
-      db.prepare('DELETE FROM sessions WHERE userId=?').run(id);
-      if (enabled === '0')
-        db.prepare('DELETE FROM auto_approval WHERE userId=?').run(id);
-      if (role !== 'admin' || enabled === '0')
-        db.prepare('DELETE FROM invitations WHERE issuer=?').run(id);
-      event(user.username, enabled === '0' ? 'disable' : 'grant-' + role, id);
-    });
-    return { ok: true };
-  });
+  for (const mode of ['access', 'policy'] as const) {
+    const route =
+      mode === 'access' ? '/api/v1/member' : '/api/v1/member/policy';
+    app.post(route, async (req) =>
+      transaction(db, () => {
+        const actor = requireUser(req, 'recent');
+        const fields =
+          mode === 'access' ? [] : ['automatic', 'limit', 'revision'];
+        editMember(
+          db,
+          actor,
+          mode,
+          body(req, 'id', 'role', 'enabled', ...fields),
+        );
+        return { ok: true };
+      }),
+    );
+  }
   return requireUser;
 }

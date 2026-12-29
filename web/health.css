@@ -1,0 +1,143 @@
+.service-health {
+  max-width: 1160px;
+}
+.service-health section {
+  align-items: end;
+}
+.service-health h2 {
+  margin: 30px 0 4px;
+}
+.health-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.health-summary > div,
+.service-list {
+  background: #1f2937;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.health-summary > div {
+  padding: 18px;
+}
+.health-summary span,
+.health-summary p,
+.service-item p,
+.health-help,
+.service-item span {
+  font-size: 13px;
+  color: var(--dim);
+}
+.health-summary strong {
+  display: block;
+  font-size: 21px;
+  margin: 4px 0;
+}
+.service-health .health-good {
+  color: #6ee7b7;
+}
+.service-health .health-warn {
+  color: #fcd34d;
+}
+.service-list {
+  margin: 16px 0;
+  overflow: hidden;
+}
+.service-list article {
+  padding: 20px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+}
+.service-list article + article {
+  border-top: 1px solid var(--line);
+}
+.service-item,
+.service-actions,
+.service-item h3,
+.service-item p {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+}
+.service-item {
+  gap: 16px;
+}
+.service-item > div:first-child {
+  min-width: 215px;
+}
+.service-item h3 {
+  font-size: 17px;
+  margin-bottom: 6px;
+}
+.service-item h3 svg {
+  color: var(--accent);
+}
+.service-item p svg {
+  width: 16px;
+  height: 16px;
+}
+.service-item span,
+.service-times b {
+  font-weight: 500;
+}
+.service-times {
+  min-width: min(100%, 255px);
+}
+.service-times p {
+  justify-content: space-between;
+}
+.service-times b {
+  color: #f3f4f6;
+}
+.service-actions {
+  margin-left: auto;
+}
+.service-actions button {
+  padding-inline: 12px;
+}
+.switch-key {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 6px;
+  background: #111827;
+}
+.switch-key h3 {
+  font-size: 16px;
+  margin: 0;
+}
+.switch-key p {
+  margin: 8px 0 14px;
+}
+@media (max-width: 1150px) {
+  .health-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .service-actions {
+    margin-left: 0;
+  }
+  .service-list article,
+  .health-summary > div {
+    padding: 12px;
+  }
+  .health-summary {
+    gap: 8px;
+  }
+  .service-times {
+    width: 100%;
+  }
+  .service-item {
+    gap: 10px;
+  }
+  .service-actions button {
+    padding-inline: 8px;
+  }
+  .health-summary strong {
+    font-size: 18px;
+  }
+}

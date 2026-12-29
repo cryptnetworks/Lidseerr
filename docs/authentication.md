@@ -7,11 +7,24 @@
 3. The first successful redemption creates the administrator and permanently closes account bootstrap. The setup code expires after 24 hours. Before the first account exists, `pnpm init-db --renew` invalidates the previous code. After initial sign-in discard the spent file. Completing connection settings is a separate step. Only administrators receive its pending status.
 4. Sign in as an administrator and open **People** to issue one invitation per listener. Share the code privately. The recipient selects **Use an invitation** and chooses local credentials. The code expires after 24 hours or on first successful use. Revoke unused codes in **People**. New accounts receive listener permissions, including access to the shared music catalogs configured for this installation.
 
-Role, access and invitation changes require an administrator sign-in within the last five minutes. Sign out and sign back in if prompted. Access changes revoke the affected user's sessions. Removing administrative authority or disabling an administrator also revokes invitations they issued. Administrators cannot change their own role or disable themselves.
+## Manage people
+
+Sign in as an administrator within five minutes of changing access or managing invitations. If prompted, sign out and sign back in. In **People**, search for the username and choose **Edit access**. Your own row is read-only. Pick an access preset and check **Automatic approval** before continuing.
+
+| Preset | Permissions | Automatic approval when selected |
+| --- | --- | --- |
+| Listener | Request albums, follow progress and withdraw unshared pending requests | Off |
+| Trusted listener | Listener permissions with an explicit grant for eligible requests | On |
+| Moderator | Listener permissions, review decisions and staff import diagnostics | Off |
+| Administrator | Moderator permissions, account management, settings and import checks | Off |
+
+Trusted listener uses the listener role with an automatic approval grant. You can change that grant independently for any enabled member. Select **Review changes**, verify the account, preset, approval and [request limit](requests.md#request-limits-and-approval), then select **Save access**. Changes sign the member out on all devices. If another administrator edited the same account, refresh and review the latest values before saving again.
+
+To suspend access, select **Disabled** under **Account access** and confirm the change. Disabling preserves the role and request limit and removes automatic approval. Re-enable and save the account before editing any other permissions. Grant automatic approval again only if appropriate. Disabling or demoting an administrator also revokes their pending invitations.
 
 ## Request permissions
 
-Listeners can request albums, follow requests and withdraw their own unshared pending requests. Moderators and administrators can approve or decline pending items. In **My Requests → Request policy**, an administrator signed in within the last five minutes can set a weekly limit and manage individual auto-approval grants. Auto-approval starts off for every role. Changing a grant signs out the affected account, including your own. Disabling an account removes its grant. See [requests and moderation](requests.md).
+In **My Requests → Request policy**, a recently signed-in administrator can set the default rolling seven-day allowance and manage automatic approval for enabled accounts, including their own. Changing your own grant signs you out. Use **People** to set an individual allowance for another member.
 
 The [notification inbox](notifications.md) shows updates for your requests and current follows. Staff can see sanitized [Import Assistance](import-assistance.md) diagnostics. Only administrators can scan the queue or repeat a read-only request or import check. Saving **Notifications → Alert settings** requires an administrator sign-in within the last five minutes.
 
@@ -33,11 +46,11 @@ Recovery requires local control of the service account. The web API has no recov
    node server/recover.mts operator
    ```
 
-3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 5 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
+3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 6 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
 4. Restart with `LIDARR_SUBMISSION_URL` and `DISCORD_WEBHOOK_FILE` unset, sign in again and check **Activity** for the recovery event. Issue replacement invitations only as needed. Review permissions and reconcile outstanding work with Lidarr and the staff channel before enabling either integration again. Read-only progress checks can still verify imports. Recovery never replays a submission or uncertain alert.
 
 The application and recovery process coordinate through SQLite locking on the sibling `lidseerr.sqlite.lock` file. The file may remain after shutdown. The operating system releases its lock when the owner exits. Never delete it to bypass a running process. If recovery fails, check that the service has stopped, the private data directory and build version match, the administrator is enabled and the password entries match. Preserve the original database if a consistency check fails.
 
 ## Verification
 
-After building, run `node --test server/app.test.mts server/recover.test.mts server/request-flow.test.mts server/notifications.test.mts`. These tests use isolated accounts and databases, including concurrent redemptions, unauthorized requests, session rotation, policy changes, recovery rollback and startup exclusion.
+After building, run `node --test server/app.test.mts server/recover.test.mts server/request-flow.test.mts server/member-policy.test.mts server/notifications.test.mts`. These tests use isolated accounts and databases, including concurrent redemptions, unauthorized requests, session rotation, policy changes, recovery rollback and startup exclusion.

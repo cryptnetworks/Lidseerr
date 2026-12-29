@@ -54,7 +54,7 @@ export async function recoverAdministrator(
         'PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE',
       );
       if (
-        db.prepare('PRAGMA user_version').get()?.user_version !== 5 ||
+        db.prepare('PRAGMA user_version').get()?.user_version !== 6 ||
         db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
         db.prepare('PRAGMA foreign_key_check').get()
       )

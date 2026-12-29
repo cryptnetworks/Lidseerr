@@ -53,7 +53,10 @@ test('transaction rollback leaves the database unchanged on schema conflict', ()
   db.close();
 });
 
-const removeProgress = `DROP TABLE notification_inbox; DROP TABLE discord_delivery;
+const removeAdmin = 'DROP TABLE member_policy; DROP TABLE service_health;';
+const removeProgress =
+  removeAdmin +
+  `DROP TABLE notification_inbox; DROP TABLE discord_delivery;
 DROP TABLE notification_events; DROP TABLE notification_settings; DROP TABLE request_progress;`;
 const removeWorkflow =
   removeProgress +
@@ -86,7 +89,7 @@ test('version 1 upgrades preserve accounts and active sessions, and fail atomica
   db.exec('DROP TABLE jobs');
   migrate(db);
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6);
   assert.equal(
     db
       .prepare(
@@ -144,7 +147,7 @@ test('v3 upgrades preserve configuration and never implicitly grant automatic ap
   );
   db.exec('DROP TABLE submission_steps');
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6);
   assert.equal(db.prepare('SELECT * FROM auto_approval').get(), undefined);
   assert.equal(
     db.prepare('SELECT weeklyLimit FROM settings WHERE setupComplete=1').get()
@@ -180,11 +183,46 @@ test('v4 upgrades retain submitted work and private holds and roll back on a sch
   );
   db.exec('DROP TABLE notification_inbox');
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6);
   assert.equal(db.prepare('SELECT key FROM holds').get()?.key, 'key');
   assert.equal(
     db.prepare('SELECT processing FROM requests').get()?.processing,
     'submitted',
+  );
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  db.close();
+});
+
+test('v5 administration upgrade is atomic and retains access, service settings and jobs', () => {
+  const db = new DatabaseSync(':memory:');
+  migrate(db, 'bootstrap');
+  db.exec(removeAdmin);
+  db.exec(`PRAGMA user_version=5;
+    INSERT INTO users VALUES(1,'member','digest','listener',1);
+    INSERT INTO auto_approval VALUES(1);
+    INSERT INTO events VALUES('setup',1,'member','join','success');
+    INSERT INTO connections VALUES('Lidarr','scope','3.1.6.5079','','Test',42);
+    INSERT INTO jobs(kind,generation,due) VALUES('maintenance',2,10);
+    CREATE TABLE service_health(bad TEXT);`);
+  assert.throws(() => migrate(db));
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5);
+  assert.throws(() => db.prepare('SELECT * FROM member_policy'));
+  db.exec('DROP TABLE service_health');
+  migrate(db);
+  migrate(db);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 6);
+  for (const table of [
+    'auto_approval',
+    'invitations',
+    'events',
+    'connections',
+    'jobs',
+  ]) {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table).get()?.n, 1);
+  }
+  assert.equal(
+    db.prepare('SELECT checked FROM connections').get()?.checked,
+    42,
   );
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   db.close();

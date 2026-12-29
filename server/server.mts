@@ -7,18 +7,17 @@ import { registerJobs } from './jobs.mts';
 import { lidarrCatalog, registerDiscover } from './discover.mts';
 import { albumStatus } from './album-status.mts';
 import { registerRequests } from './requests.mts';
+import { registerSubmissionWorker } from './submission-worker.mts';
+import { registerAudit } from './audit.mts';
+import { registerHealth } from './health.mts';
 import {
-  registerSubmissionWorker,
-  submissionWriter,
-} from './submission-worker.mts';
-import type { Write } from './submission.mts';
+  runtimeIntegrations,
+  type Integration,
+  type Rotations,
+} from './credentials.mts';
 import { rows } from './media.mts';
 import { validSearch, refreshSelection } from './lookup.mts';
-import {
-  mediaCandidates,
-  type MediaCandidate,
-  type Library,
-} from './media.mts';
+import { type MediaCandidate, type Library } from './media.mts';
 import { artworkSources, loadArt, randomArtwork } from './artwork.mts';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
@@ -27,7 +26,7 @@ import { readFileSync } from 'node:fs';
 import { openDatabase } from './database.mts';
 import { accounts, ApiError, body } from './auth.mts';
 import { DatabaseSync } from 'node:sqlite';
-import { privateDestination, bytes, secret } from './remote.mts';
+import { privateDestination, bytes } from './remote.mts';
 import { type Read } from './service.mts';
 
 export function connection(address: string, key: string, http = false): Read {
@@ -91,7 +90,6 @@ export function connection(address: string, key: string, http = false): Read {
   };
 }
 
-type Integration = { base: string; read: Read; write?: Write };
 export async function application(
   db: DatabaseSync,
   origin: string,
@@ -100,6 +98,7 @@ export async function application(
   media: Library[] = [],
   candidates: MediaCandidate[] = [],
   webhook?: string,
+  rotations: Rotations = new Map(),
 ) {
   const endpoint = new URL(origin);
   if (
@@ -157,7 +156,12 @@ export async function application(
     const bytes = readFileSync(new URL('../dist/' + file, import.meta.url));
     app.get(route, async (_, reply) => reply.type(type).send(bytes));
   }
-  const catalog = lidarr ? lidarrCatalog(lidarr.read) : undefined;
+  let lastCatalog: number | undefined;
+  const catalog = lidarr
+    ? lidarrCatalog(lidarr.read, () => {
+        lastCatalog = Date.now();
+      })
+    : undefined;
   const automatic = publicBackdrops === 'random';
   const rotation =
     automatic && catalog ? randomArtwork(catalog.artworkRead) : undefined;
@@ -191,7 +195,7 @@ export async function application(
   );
   app.get('/health', async () => ({ ok: !!db.prepare('SELECT 1').get() }));
   const requireUser = accounts(app, db, endpoint.protocol === 'https:');
-  registerJobs(app, db, (req) => requireUser(req, 'admin'));
+  const jobsReady = registerJobs(app, db, (req) => requireUser(req, 'admin'));
   const setup = setupRegistry(db, lidarr, candidates);
   const discovery = registerDiscover(
     app,
@@ -245,14 +249,18 @@ export async function application(
     );
   registerProgress(app, db, lidarr, setup.submissionConfig, requireUser);
   registerNotifications(app, db, requireUser, webhook);
-  app.get('/api/v1/events', async (req) => {
-    requireUser(req, 'admin');
-    return db
-      .prepare(
-        'SELECT time,actor,action,outcome FROM events ORDER BY rowid DESC LIMIT 50',
-      )
-      .all();
-  });
+  registerAudit(app, db, requireUser);
+  registerHealth(
+    app,
+    db,
+    requireUser,
+    setup,
+    lidarr,
+    rotations,
+    jobsReady,
+    (name) => (name === 'Lidarr' ? lastCatalog : discovery.lastRead.get(name)),
+    discovery.replaceLibrary,
+  );
   app.post('/api/v1/connection', async (req) => {
     requireUser(req, 'admin');
     body(req);
@@ -276,25 +284,13 @@ if (import.meta.main) {
   const env = process.env;
   const port = Number(env.PORT ?? 5056);
   const origin = env.PUBLIC_ORIGIN ?? 'http://127.0.0.1:' + port;
-  let integration: Integration | undefined;
-  if (env.LIDARR_URL || env.LIDARR_KEY_FILE || env.LIDARR_SUBMISSION_URL) {
-    const file = env.LIDARR_KEY_FILE,
-      base = env.LIDARR_URL?.replace(/\/?$/, '/');
-    if (!base || !file)
-      throw Error('Provide LIDARR_URL and an owner-only LIDARR_KEY_FILE.');
-    const key = secret(file),
-      http = env.ALLOW_PRIVATE_HTTP === '1';
-    integration = {
-      base,
-      read: connection(base, key, http),
-      write: env.LIDARR_SUBMISSION_URL
-        ? submissionWriter(base, key, http, env.LIDARR_SUBMISSION_URL)
-        : undefined,
-    };
-  }
-  const candidates = mediaCandidates(env);
   const release = acquireLock();
   const db = openDatabase();
+  const { integration, candidates, rotations } = runtimeIntegrations(
+    db,
+    env,
+    connection,
+  );
   const app = await application(
     db,
     origin,
@@ -305,6 +301,7 @@ if (import.meta.main) {
     env.DISCORD_WEBHOOK_FILE
       ? loadWebhook(env.DISCORD_WEBHOOK_FILE)
       : undefined,
+    rotations,
   );
   app.addHook('onClose', async () => {
     db.close();
