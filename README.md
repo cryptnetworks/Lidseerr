@@ -14,3 +14,7 @@ See the [product and architecture](docs/design.md) for scope, stack, and accepta
 - [GitHub milestones](https://github.com/cryptnetworks/Lidseerr/milestones)
 
 [MIT license](LICENSE)
+
+## Development probes
+
+[Album matching lab and results](probes/lidarr/README.md) covers read-only diagnostics against an isolated Lidarr instance.

@@ -1,0 +1,14 @@
+{
+  "albumId": 7,
+  "downloadId": "example",
+  "queue": {
+    "totalRecords": 1,
+    "records": [{
+      "albumId": 7,
+      "downloadId": "example",
+      "status": "completed",
+      "trackedDownloadState": "importBlocked",
+      "statusMessages": [{"messages": ["Has unmatched tracks"]}]
+    }]
+  }
+}
