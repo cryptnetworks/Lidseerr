@@ -44,10 +44,33 @@ Each save rechecks the choices and tests browsing for media libraries. It applie
 
 Operators can pin a selection with `PLEX_SECTION_ID` (numeric music section), `JELLYFIN_LIBRARY_ID` (music folder UUID) or `NAVIDROME_LIBRARY_ID=account`. Pinning makes that library active on startup for all members, bypassing wizard confirmation. The wizard only offers the pinned selection. Remove the pin and restart to choose a different library. Existing Plex and Jellyfin pins continue to work. **When upgrading Navidrome from schema 2**, confirm sharing in the wizard or explicitly pin the account. A URL and key alone no longer enable automatic sharing on upgrade.
 
+## Search and artist identity
+
+Choose **Lidarr** and submit an artist or album name to search its metadata service. Submitting sends your search text to Lidarr, which can forward it to its provider. Typing alone does not send a lookup. Use plain names of up to 100 characters. Direct identifier commands, URLs and control characters are rejected. The other sources search their selected library.
+
+When names overlap, compare the descriptors, release year and artist credit. Expand **MusicBrainz IDs** for the artist or album's release group. Local artist pages show up to 500 releases. Lidarr 3.1.6 does not provide a full discography for an artist outside its library. **Matching Albums** includes only results with the exact artist identifier. Search by album title if a release is missing.
+
+If the metadata provider fails, Lidseerr labels any local artist or latest and upcoming album matches and offers a retry. An outage with no local results shows an error. A successful empty lookup shows **No matches**. Only registered local artwork is fetched through authenticated, same-origin routes. Remote artwork URLs are ignored and missing covers use a placeholder.
+
+## Verify an album in Lidarr
+
+Open a Lidarr album to check current files. The album dialog shows the last successful check time for the displayed observation or the time of a failed attempt. **Recheck** obtains fresh evidence. A release group can include standard and deluxe editions. Lidarr chooses the edition. The check uses one monitored release and its own expected tracks, without combining counts across editions.
+
+| Display | Meaning |
+| --- | --- |
+| Missing | No record for the selected artist and release group, or no files for any of the expected tracks. A missing previously known local ID requires a new selection. |
+| Partial import | Some expected tracks have distinct matching files. The list identifies the gaps by disc and track. |
+| In Lidarr | Every expected track in a nonempty list maps to its own positive-size album file. |
+| Unknown | The release, artist, track mapping or response is incomplete or inconsistent. Check again before acting. |
+
+The metadata profile is checked separately. The existing artist's profile takes precedence when known. Otherwise Lidseerr uses the saved default for that Lidarr destination. Excluded EPs, unsupported release types and unknown profile rules are labeled explicitly. A profile error alone cannot invalidate independently verified local file coverage. These observations describe Lidarr's records. Playback and actual filesystem access are outside the check. Plex, Jellyfin and Navidrome entries keep their source labels without guessing a Lidarr match.
+
 ## Data and limits
 
 The first active source in table order opens by default. The provider receives searches within its library. Protect provider logs, where search terms may appear. The browser receives selected presentation fields and same-origin artwork paths. Artist and image requests must match entries returned by the selected source. Covers are limited to JPEG, PNG and WebP signatures and 2 MB. Missing art uses a local icon. Private responses carry no-store headers.
 
-Plex, Jellyfin and Navidrome show recent albums, artists represented in those albums and search results, up to 40 per category. Plex and Jellyfin artist pages are capped at 200 albums. Navidrome uses getArtist. JSON reads are bounded to 4 MB and 12 seconds for these providers. Lidarr shows its latest and upcoming releases per artist, recent artists and up to 500 albums per artist. Its search covers artist names and those latest and upcoming records. Browse discographies for older albums. A large Lidarr catalog can take tens of seconds to load. The artist catalog refreshes hourly on demand. Browse results share a bounded five-minute cache within the process.
+Plex, Jellyfin and Navidrome show recent albums, artists represented in those albums and search results, up to 40 per category. Plex and Jellyfin artist pages are capped at 200 albums. Navidrome uses getArtist. JSON reads are bounded to 4 MB and 12 seconds for these providers. Lidarr shows its latest and upcoming releases per artist, recent artists and up to 500 albums per artist. A large Lidarr catalog can take tens of seconds to load. The artist catalog refreshes hourly on demand. Lidarr metadata lookup calls have a 10-second timeout and a 4 MB response limit. Artist discographies allow 60 seconds and 12 MB.
+
+The shared in-memory cache holds at most 64 search and browse results. Successful text searches expire after one minute and other browse results after five minutes. Concurrent identical requests share work. Failed and fallback searches are not cached. Discover runs up to four concurrent operations across browsing and album checks, with separate artwork limits. Searches, artist lookups and album checks share a 30-per-minute account limit in addition to per-address limits. Album coverage is never served from this cache.
 
 Tests use isolated HTTP servers for all three media protocols. These verify request paths, credential placement, query handling, artist navigation and images against synthetic responses. They do not certify a specific installed media server version. Listener and administrator browser checks used a disposable database. Lidarr browsing was also exercised against a live read-only source.

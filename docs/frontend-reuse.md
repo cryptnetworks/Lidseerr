@@ -52,4 +52,6 @@ Run `pnpm build` and `node tools/preview.mts` to serve the [isolated preview](..
 - At 390 × 844, verify bottom navigation, swiping within the shelf, placeholders, readable album details and no horizontal page overflow.
 - Search for `outage` for the simulated error and retry action, then search for `Winter` to recover. The real loading indicator appears while a source is responding. Run `pnpm verify` for the import, provenance, API and startup checks.
 
+For M4, search `Soft Focus` and compare the Canadian duo with the British quartet. Open the duo's **Winter Sky** for a deluxe edition with four of six files. Recheck, use Escape and then Back to verify focus return. **Ocean Drive** shows an excluded EP with missing files, **After Hours** shows complete coverage, and **Mirror Lake** has ambiguous monitored editions. The preview passes synthetic API responses through the production lookup and verification code.
+
 Desktop and phone checks during M2 used the same client with a disposable account and live read-only Lidarr data. Source switching, failure feedback and keyboard focus return were checked separately with synthetic data. No personal library screenshots are distributed.

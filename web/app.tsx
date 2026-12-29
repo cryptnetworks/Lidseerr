@@ -696,6 +696,9 @@ function Shell({ session }: { session: Session }) {
           <input
             type="search"
             aria-label="Search artists, albums and pages"
+            aria-describedby={
+              results && query.trim() ? 'search-sharing' : undefined
+            }
             maxLength={100}
             placeholder="Search artists and albums"
             value={query}
@@ -711,6 +714,10 @@ function Shell({ session }: { session: Session }) {
           />
           {results && query.trim() && (
             <div className="popup">
+              <p id="search-sharing">
+                Lidarr searches may send your search text to its metadata
+                provider.
+              </p>
               <button onClick={() => navigate(0, query.trim())}>
                 <MagnifyingGlassIcon />
                 Search music for “{query.trim()}”

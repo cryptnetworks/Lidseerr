@@ -2,7 +2,7 @@
 
 A self-hosted music request application for Lidarr, inspired by [Seerr](https://docs.seerr.dev/).
 
-**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Local accounts, invitations, roles, a four-service setup wizard, Import Assistance and an activity log are included. Music request submission, approvals, playback and notifications remain future work.
+**Development build.** Discover browses shared music from Lidarr, Plex, Jellyfin and Navidrome. Search Lidarr for artists and albums beyond the library, open a discography and [check which tracks have files](docs/media-libraries.md#verify-an-album-in-lidarr). Local accounts, invitations, roles, a four-service setup wizard, Import Assistance and an activity log are included. Music request submission, approvals, playback and notifications remain future work.
 
 ## Run locally
 
@@ -24,7 +24,7 @@ Use **People** to generate a one-use invitation, share the code privately and ha
 
 | Access | Capabilities |
 | --- | --- |
-| Listener | Browse and search shared libraries, open albums and discographies, and change own password. No import diagnostics or staff data. |
+| Listener | Browse and search, open albums and discographies, check Lidarr file coverage and change own password. No import diagnostics or staff data. |
 | Moderator | Listener access plus read-only Import Assistance. |
 | Administrator | Scan and recheck imports, open Lidarr, configure services, manage accounts and invitations, review recent activity. |
 

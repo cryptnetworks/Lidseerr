@@ -1,5 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
+  ArrowPathIcon,
+  InformationCircleIcon,
+  CheckCircleIcon,
+  MinusCircleIcon,
+  ExclamationCircleIcon,
+  QuestionMarkCircleIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   MusicalNoteIcon,
@@ -9,6 +15,7 @@ import {
   ServerStackIcon,
 } from '@heroicons/react/24/outline';
 import type {
+  AlbumStatus,
   Discovery,
   Music,
   Session,
@@ -35,10 +42,27 @@ function Cover({ item }: { item: Music }) {
     </span>
   );
 }
-function Rail({ data, pick }: { data: Shelf; pick: (item: Music) => void }) {
+type PickItem = (item: Music, trigger: HTMLButtonElement) => void;
+function Rail({
+  data,
+  pick,
+  discography,
+}: {
+  data: Shelf;
+  pick: PickItem;
+  discography: boolean;
+}) {
+  const id = useId();
   const track = useRef<HTMLDivElement>(null);
-  const [more, setMore] = useState(data.title === 'Discography');
+  const [more, setMore] = useState(discography);
   const [edges, setEdges] = useState([true, true]);
+  const names = new Set<string>();
+  const repeats = new Set<string>();
+  for (const item of data.items) {
+    if (item.kind !== 'artist') continue;
+    if (names.has(item.title)) repeats.add(item.title);
+    names.add(item.title);
+  }
   useEffect(() => {
     const el = track.current!;
     const update = () =>
@@ -62,7 +86,11 @@ function Rail({ data, pick }: { data: Shelf; pick: (item: Music) => void }) {
     <div className="rail" role="region" aria-label={data.title}>
       <div className="rail-title">
         <h2>
-          <Button aria-expanded={more} onClick={() => setMore(!more)}>
+          <Button
+            aria-controls={id}
+            aria-expanded={more}
+            onClick={() => setMore(!more)}
+          >
             {data.title}
             <ChevronRightIcon />
           </Button>
@@ -89,6 +117,7 @@ function Rail({ data, pick }: { data: Shelf; pick: (item: Music) => void }) {
         )}
       </div>
       <div
+        id={id}
         className={more ? 'music-grid' : 'music-strip'}
         ref={track}
         onKeyDown={(e) => {
@@ -107,15 +136,22 @@ function Rail({ data, pick }: { data: Shelf; pick: (item: Music) => void }) {
         {data.items.map((item) => (
           <button
             className={'music-card ' + item.kind}
-            key={item.id}
-            onClick={() => pick(item)}
+            key={item.kind + '-' + item.id}
+            aria-haspopup={item.kind === 'album' ? 'dialog' : undefined}
+            onClick={(e) => pick(item, e.currentTarget)}
           >
             <Cover item={item} />
             <strong title={item.title}>{item.title}</strong>
-            <small>
+            {item.kind === 'album' && !discography && item.artist && (
+              <small title={item.artist}>{item.artist}</small>
+            )}
+            <small title={item.detail}>
               {item.kind === 'artist'
-                ? item.detail || item.genres?.[0] || item.type || 'Artist'
-                : [item.artist, item.year].filter(Boolean).join(' · ')}
+                ? item.detail ||
+                  (repeats.has(item.title) && item.mbid
+                    ? 'MBID ' + item.mbid.slice(0, 8) + '…'
+                    : item.genres?.[0] || item.type || 'Artist')
+                : [item.type, item.year].filter(Boolean).join(' · ')}
             </small>
           </button>
         ))}
@@ -124,15 +160,191 @@ function Rail({ data, pick }: { data: Shelf; pick: (item: Music) => void }) {
   );
 }
 
+function identifiers(item: Music) {
+  const group = item.kind === 'album' ? item.mbid : undefined;
+  const artist = item.kind === 'artist' ? item.mbid : item.artistMbid;
+  if (!group && !artist) return null;
+  return (
+    <details className="music-ids">
+      <summary>MusicBrainz IDs</summary>
+      {artist && (
+        <p>
+          Artist <code>{artist}</code>
+        </p>
+      )}
+      {group && (
+        <p>
+          Release group <code>{group}</code>
+        </p>
+      )}
+    </details>
+  );
+}
+
+const states = {
+  imported: { label: 'In Lidarr', Icon: CheckCircleIcon },
+  partial: { label: 'Partial import', Icon: ExclamationCircleIcon },
+  missing: { label: 'Missing from Lidarr', Icon: MinusCircleIcon },
+  unknown: { label: 'Import status unknown', Icon: QuestionMarkCircleIcon },
+};
+const profiles = {
+  allowed: 'The metadata profile includes this release type.',
+  excluded: 'The metadata profile excludes this release type.',
+  unsupported: 'Lidseerr does not support this release type.',
+  unknown: 'Metadata profile eligibility is unknown.',
+};
+const reasons = {
+  unavailable: 'Lidarr could not verify this album.',
+  ambiguous: 'The edition or track files could not be matched with confidence.',
+  identity: 'The artist or release group could not be confirmed.',
+  unconfigured: 'Lidarr setup is incomplete.',
+};
+function duration(seconds: number) {
+  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+}
+function TrackList({ tracks }: Pick<AlbumStatus, 'tracks'>) {
+  const multidisc = tracks.some((t) => t.disc > 1);
+  return (
+    <div className="track-list">
+      <h3>Tracks</h3>
+      <ol>
+        {tracks.map((track, index) => {
+          const file = track.hasFile;
+          return (
+            <li key={index}>
+              {multidisc && track.disc !== tracks[index - 1]?.disc && (
+                <strong>Disc {track.disc}</strong>
+              )}
+              <div className="track">
+                <span>{track.number}</span>
+                <span>{track.title}</span>
+                {track.duration !== undefined && (
+                  <time dateTime={'PT' + track.duration + 'S'}>
+                    {duration(track.duration)}
+                  </time>
+                )}
+                {file !== undefined && (
+                  <span
+                    className={file ? 'present' : 'absent'}
+                    role="img"
+                    aria-label={file ? 'File in Lidarr' : 'Missing file'}
+                    title={file ? 'File in Lidarr' : 'Missing file'}
+                  >
+                    {file ? <CheckCircleIcon /> : <MinusCircleIcon />}
+                  </span>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function Evidence({ item, session }: { item: Music; session: Session }) {
+  const [status, setStatus] = useState<AlbumStatus>();
+  const [lastChecked, setLastChecked] = useState<Date>();
+  const [attempt, retry] = useState(0);
+  const [busy, checking] = useState(true);
+  useEffect(() => {
+    let current = true;
+    void request<AlbumStatus>('album', session, {
+      source: 'Lidarr',
+      id: item.id,
+      group: item.mbid ?? '',
+      artist: item.artistMbid ?? '',
+    })
+      .then((value) => {
+        if (current) setStatus(value);
+      })
+      .catch(() => {
+        if (current)
+          setStatus({
+            state: 'unknown',
+            reason: 'unavailable',
+            tracks: [],
+            profile: 'unknown',
+          });
+      })
+      .finally(() => {
+        if (current) {
+          setLastChecked(new Date());
+          checking(false);
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [item.id, item.mbid, item.artistMbid, session, attempt]);
+
+  if (!status) return <LoadingSpinner label="Checking Lidarr…" />;
+  const { Icon, label } = states[status.state];
+  const checked = status.observedAt ? new Date(status.observedAt) : lastChecked;
+  return (
+    <>
+      <div className="album-check" aria-busy={busy}>
+        <div role="status">
+          <h3 className={status.state}>
+            <Icon aria-hidden="true" />
+            {status.state === 'missing' && status.expected
+              ? 'Missing track files'
+              : label}
+          </h3>
+          {status.reason && <p>{reasons[status.reason]}</p>}
+          {status.covered !== undefined && status.expected !== undefined && (
+            <p>
+              {status.covered} of {status.expected} tracks have files in Lidarr.
+            </p>
+          )}
+          {checked && (
+            <p>
+              {status.observedAt ? 'Checked' : 'Last attempt'}{' '}
+              <time dateTime={checked.toISOString()}>
+                {checked.toLocaleString()}
+              </time>
+            </p>
+          )}
+        </div>
+        <Button
+          busy={busy}
+          onClick={() => {
+            checking(true);
+            retry(attempt + 1);
+          }}
+        >
+          <ArrowPathIcon aria-hidden="true" />
+          {status.state === 'unknown' ? 'Try again' : 'Recheck'}
+        </Button>
+      </div>
+      <div className="release-info">
+        {status.edition && (
+          <p>
+            <b>Edition</b> · {status.edition}
+          </p>
+        )}
+        <p>{profiles[status.profile]}</p>
+        <p>
+          Editions in the same MusicBrainz release group share one request.
+          Lidarr chooses the edition to import.
+        </p>
+      </div>
+      {status.tracks.length > 0 && <TrackList tracks={status.tracks} />}
+    </>
+  );
+}
+
 function Album({
   item,
+  session,
   close,
   artist,
   source,
 }: {
   item: Music;
+  session: Session;
   close: () => void;
-  artist: (m: Music) => void;
+  artist?: (m: Music) => void;
   source: Source;
 }) {
   const popup = useRef<HTMLDialogElement>(null);
@@ -141,6 +353,9 @@ function Album({
     el.showModal();
     return () => el.close();
   }, []);
+  const types = [
+    ...new Set([item.type || 'Album', ...(item.secondaryTypes ?? [])]),
+  ];
   return (
     <dialog
       ref={popup}
@@ -150,7 +365,7 @@ function Album({
         if (e.target === popup.current) popup.current.close();
       }}
     >
-      <div className="album-info">
+      <div className="album-scroll">
         <Button
           className="dismiss"
           aria-label="Close album"
@@ -158,36 +373,172 @@ function Album({
         >
           <XMarkIcon />
         </Button>
-        <Cover item={item} />
-        <div>
-          <p>{[item.type || 'Album', item.year].filter(Boolean).join(' · ')}</p>
-          <h2 id="album-title">{item.title}</h2>
-          <p>{item.artist}</p>
-          <p>{item.detail}</p>
-          <p>{item.genres?.join(' · ')}</p>
-          <p className="source-note">
-            {source === 'Lidarr'
-              ? 'Listed in Lidarr. Import status unverified.'
-              : 'Listed in ' + source}
-          </p>
-          {item.artistId && item.artist && (
-            <Button
-              className="primary"
-              onClick={() =>
-                artist({
-                  kind: 'artist',
-                  id: item.artistId!,
-                  title: item.artist!,
-                })
-              }
-            >
-              View artist
-              <ChevronRightIcon />
-            </Button>
+        <div className="album-info">
+          <Cover item={item} />
+          <div>
+            <p className="release-type">
+              {[...types, item.year].filter(Boolean).join(' · ')}
+            </p>
+            <h2 id="album-title">{item.title}</h2>
+            <p className="album-credit">{item.artist}</p>
+            <p>{item.detail}</p>
+            <p>{item.genres?.join(' · ')}</p>
+            {artist && item.artistId && item.artist && (
+              <Button
+                className="primary"
+                onClick={() =>
+                  artist({
+                    kind: 'artist',
+                    id: item.artistId!,
+                    title: item.artist!,
+                    mbid: item.artistMbid,
+                  })
+                }
+              >
+                View artist <ChevronRightIcon />
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="album-body">
+          {source === 'Lidarr' ? (
+            <Evidence session={session} item={item} />
+          ) : (
+            <p className="catalog-note">
+              <InformationCircleIcon aria-hidden="true" />
+              Listed in {source}. Lidarr import status is unverified.
+            </p>
           )}
+          {identifiers(item)}
         </div>
       </div>
     </dialog>
+  );
+}
+
+type ResultsProps = {
+  session: Session;
+  source?: Source;
+  term: string;
+  artist?: Music;
+  pick: PickItem;
+  onSources: (sources: Source[]) => void;
+};
+function Results({
+  session,
+  source,
+  term,
+  artist,
+  pick,
+  onSources,
+}: ResultsProps) {
+  const [data, set] = useState<Discovery>();
+  const [error, fail] = useState('');
+  const [retry, reload] = useState(0);
+  useEffect(() => {
+    let current = true;
+    fail('');
+    set(undefined);
+    async function load() {
+      const list = await request<Source[]>('libraries', session);
+      if (!current) return;
+      onSources(list);
+      const feed = await request<Discovery>('discover', session, {
+        source: source ?? list[0] ?? '',
+        query: artist ? '' : term,
+        artist: artist?.id ?? '',
+      });
+      if (current) set(feed);
+    }
+    void load().catch((error: unknown) => {
+      if (current)
+        fail(
+          error instanceof Error &&
+            [
+              'Use an artist or album name.',
+              'Too many music lookups. Try again in a minute.',
+              'Library busy. Try again shortly.',
+              'Lidarr search unavailable. Try again later.',
+              'Select the artist from a current library result.',
+            ].includes(error.message)
+            ? error.message
+            : 'Couldn’t load this library.',
+        );
+    });
+    return () => {
+      current = false;
+    };
+  }, [artist, retry, session, source, term, onSources]);
+  const again = <Button onClick={() => reload(retry + 1)}>Try again</Button>;
+  if (error)
+    return (
+      <Alert>
+        {error} {again}
+      </Alert>
+    );
+  if (!data)
+    return (
+      <div className="loader">
+        <LoadingSpinner label="Loading music…" />
+      </div>
+    );
+  if (!data.sources.length)
+    return (
+      <article className="empty">
+        <MusicalNoteIcon />
+        <h2>No library connected</h2>
+        <p>
+          {session.user.role === 'admin'
+            ? 'Configure Lidarr, Plex, Jellyfin or Navidrome in Setup.'
+            : 'Ask your administrator to connect a music library.'}
+        </p>
+      </article>
+    );
+  const partial =
+    data.source === 'Lidarr' &&
+    artist &&
+    (data.limited || data.shelves.some((s) => s.title === 'Matching Albums'));
+  const search = term && !artist;
+  return (
+    <>
+      {partial ? (
+        <p className="catalog-note">
+          <InformationCircleIcon />
+          Lidarr returned matching albums only. This list may be incomplete.
+        </p>
+      ) : (
+        (data.limited || data.lookupUnavailable) && (
+          <div className="catalog-note" role="status">
+            <InformationCircleIcon aria-hidden="true" />
+            <p>
+              {data.lookupUnavailable
+                ? 'Lidarr’s metadata search is unavailable. '
+                : ''}
+              Local results include artists and their latest and upcoming
+              albums. Open an artist for older releases.
+            </p>
+            {data.lookupUnavailable && again}
+          </div>
+        )
+      )}
+      {!data.shelves.length ? (
+        <article className="empty">
+          <MusicalNoteIcon />
+          <h2>{search ? 'No matches' : 'No music found'}</h2>
+          <p>
+            {search
+              ? 'Try an artist name or a different title.'
+              : partial
+                ? 'Search by album title to find a specific release.'
+                : 'No entries were returned for this selection.'}
+          </p>
+        </article>
+      ) : (
+        data.shelves.map((row) => (
+          <Rail key={row.title} data={row} discography={!!artist} pick={pick} />
+        ))
+      )}
+    </>
   );
 }
 
@@ -205,62 +556,37 @@ export function Discover({
   clear: () => void;
 }) {
   const [sources, setSources] = useState<Source[]>([]);
-
-  const [data, set] = useState<Discovery>();
-  const [error, fail] = useState(false);
-  const [retry, reload] = useState(0);
   const [artist, open] = useState<Music>();
   const [album, details] = useState<Music>();
-  const [previous, save] = useState<Discovery>();
-  const restore = useRef(false);
-  const [position, remember] = useState(0);
-  useEffect(() => {
-    if (restore.current) {
-      restore.current = false;
-      fail(false);
-      return;
-    }
-    let current = true;
-    fail(false);
-    set(undefined);
-    async function load() {
-      const list = await request<Source[]>('libraries', session);
-      if (!current) return;
-      setSources(list);
-      const feed = await request<Discovery>('discover', session, {
-        source: source ?? list[0] ?? '',
-        query: artist ? '' : term,
-        artist: artist?.id ?? '',
-      });
-      if (current) set(feed);
-    }
-    void load().catch(() => {
-      if (current) fail(true);
-    });
-    return () => {
-      current = false;
-    };
-  }, [artist, retry, session, source, term]);
-  function pick(m: Music) {
-    if (m.kind === 'album') {
-      details(m);
-      return;
-    }
-    if (!artist) {
-      save(data);
-      remember(window.scrollY);
-    }
+  const heading = useRef<HTMLHeadingElement>(null);
+  const origin = useRef<{ button: HTMLButtonElement; scroll: number }>(null);
+  const selected = source ?? sources[0];
+
+  function viewArtist(item: Music) {
     details(undefined);
-    open(m);
+    open(item);
     window.scrollTo(0, 0);
+    requestAnimationFrame(() =>
+      heading.current?.focus({ preventScroll: true }),
+    );
+  }
+  function pick(item: Music, button: HTMLButtonElement) {
+    if (!artist) origin.current = { button, scroll: window.scrollY };
+    if (item.kind === 'artist') viewArtist(item);
+    else {
+      button.focus({ preventScroll: true });
+      details(item);
+    }
   }
   function back() {
-    if (artist) {
-      restore.current = true;
-      open(undefined);
-      set(previous);
-      requestAnimationFrame(() => window.scrollTo(0, position));
-    } else clear();
+    if (!artist) return clear();
+    open(undefined);
+    const prior = origin.current;
+    if (prior)
+      requestAnimationFrame(() => {
+        window.scrollTo(0, prior.scroll);
+        prior.button.focus({ preventScroll: true });
+      });
   }
   return (
     <div className="discovery">
@@ -270,21 +596,22 @@ export function Discover({
             <ArrowLeftIcon />
           </Button>
         )}
-        <h1>
+        <h1 tabIndex={-1} ref={heading}>
           {artist?.title || (term ? 'Results for “' + term + '”' : 'Discover')}
         </h1>
         {sources.length > 0 && (
           <label className="source">
-            <ServerStackIcon />
+            <ServerStackIcon aria-hidden="true" />
             {sources.length === 1 ? (
               sources[0]
             ) : (
               <select
                 aria-label="Music library"
-                value={source || sources[0]}
+                value={selected}
                 onChange={(e) => {
                   open(undefined);
                   select(e.target.value as Source);
+                  window.scrollTo(0, 0);
                 }}
               >
                 {sources.map((name) => (
@@ -297,59 +624,56 @@ export function Discover({
       </div>
       {artist && (
         <div className="artist-meta">
-          {artist.art && <Cover item={artist} />}
-          <p>
-            {[artist.type, artist.detail, artist.genres?.join(' · ')]
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
+          <Cover item={artist} />
+          <div>
+            <p>
+              {[
+                artist.type || 'Artist',
+                artist.detail,
+                artist.genres?.join(' · '),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+            {identifiers(artist)}
+          </div>
         </div>
       )}
-      {data?.limited && (
-        <p>
-          Lidarr searches artists and their latest and upcoming releases. Open
-          an artist for older albums.
-        </p>
+      {/* Keep the original shelves mounted so focus, expansion and scroll position survive a round trip. */}
+      <div hidden={!!artist}>
+        <Results
+          key={source}
+          session={session}
+          source={source}
+          term={term}
+          pick={pick}
+          onSources={setSources}
+        />
+      </div>
+      {artist && (
+        <Results
+          session={session}
+          source={selected}
+          term={term}
+          artist={artist}
+          pick={pick}
+          onSources={setSources}
+        />
       )}
-      {error ? (
-        <Alert>
-          Couldn’t load this library.{' '}
-          <Button onClick={() => reload(retry + 1)}>Try again</Button>
-        </Alert>
-      ) : !data ? (
-        <div className="loader">
-          <LoadingSpinner label="Loading music…" />
-        </div>
-      ) : !data.sources.length ? (
-        <article className="empty">
-          <MusicalNoteIcon />
-          <h2>No library connected</h2>
-          <p>
-            {session.user.role === 'admin'
-              ? 'Configure Lidarr, Plex, Jellyfin or Navidrome on the server.'
-              : 'Ask your administrator to connect a music library.'}
-          </p>
-        </article>
-      ) : !data.shelves.length ? (
-        <article className="empty">
-          <h2>{term && !artist ? 'No matches' : 'No music found'}</h2>
-          <p>
-            {term && !artist
-              ? 'Try an artist name or a different title.'
-              : 'No entries were returned for this selection.'}
-          </p>
-        </article>
-      ) : (
-        data.shelves.map((row) => (
-          <Rail key={row.title} data={row} pick={pick} />
-        ))
-      )}
-      {album && data?.source && (
+      {album && selected && (
         <Album
+          key={album.id}
           item={album}
-          source={data.source}
+          session={session}
+          source={selected}
           close={() => details(undefined)}
-          artist={pick}
+          artist={
+            artist &&
+            (artist.id === album.artistId ||
+              (artist.mbid && artist.mbid === album.artistMbid))
+              ? undefined
+              : viewArtist
+          }
         />
       )}
     </div>
