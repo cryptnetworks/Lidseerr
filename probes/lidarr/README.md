@@ -1,13 +1,13 @@
 # Album matching probe
 
-Development only. This checks whether Lidseerr can explain a matching hold without moving files or triggering searches. The TypeScript classifier works offline. The optional Python lab launches a fresh Lidarr process and uses only HTTP GET requests. Neither accepts a production server URL or API key.
+Development only. This checks whether Lidseerr can explain a matching hold without moving files or triggering searches. The TypeScript classifier works offline. The original Python preview lab uses only GET requests. The separate edition lab exercises real imports of generated silence in a disposable Lidarr process. Neither lab accepts an existing server URL, data directory or API key.
 
 ## Reproduce
 
 Use Node 24. No npm dependencies are needed for the probe.
 
 ```sh
-node --test probes/lidarr/match.test.mts
+node --test probes/lidarr/*.test.mts
 node probes/lidarr/probe.mts < probes/lidarr/example.json
 ```
 
@@ -35,8 +35,29 @@ Verified on macOS ARM64 using the release DLL, Microsoft .NET host 8.0.34, Pytho
 
 Extra files warrant an edition check. The data does not establish which edition the user intended. A missing folder and an unknown download both returned empty arrays. Neither identifies a permissions problem. The [queue mapper](https://github.com/Lidarr/Lidarr/blob/v3.1.6.5079/src/Lidarr.Api.V1/Queue/QueueResource.cs) derives trackFileCount from release tracks. Never treat it as the number of downloaded files.
 
-## Evidence boundaries
+## Standard versus deluxe, queue correlation and recovery
 
-- Live evidence covers [manual import previews](https://github.com/Lidarr/Lidarr/blob/v3.1.6.5079/src/Lidarr.Api.V1/ManualImport/ManualImportController.cs) by lab folder only. No file was imported. A clean preview does not prove completion.
-- Unit tests use constructed queue records for download correlation, path warnings, stale states, redaction, ambiguous releases and conflicting evidence. Unknown text stays private. Messages depend on the pinned version and language.
-- Next verify a populated download queue and matching manual import rows by downloadId, a genuine access error, a catalog with two competing editions and post-import track-file coverage. Keep [#9](https://github.com/cryptnetworks/Lidseerr/issues/9) open. No automated rematching, retries or write operations are authorized by this result.
+Run the second lab with the same prerequisites. Allow for the built-in 30-second watch folder grace period.
+
+```sh
+python3 -B probes/lidarr/editions.py /path/to/dotnet /path/to/Lidarr/Lidarr.dll
+```
+
+The harness seeds two releases of the same fictional album. It configures Lidarr’s built-in Usenet Blackhole client with private local directories. No indexer or external downloader is used. Only the test harness posts commands to this fresh loopback instance. It refreshes watched downloads and emulates an administrator choosing copy-only manual import with replacement disabled after verifying the six generated paths and track mappings. The TypeScript probe has no network access or write actions.
+
+| Observation | Evidence and interpretation |
+| --- | --- |
+| Four original tracks | Lidarr returned the monitored standard release and mapped 4/4. |
+| Same four plus Bonus and Outro | The preview selected deluxe and mapped 6/6 even though standard was monitored. |
+| Same four plus Bonus in the watch folder | A real queue entry transitioned from downloading to completed with importFailed. Its download ID resolved five deluxe mappings and one missing track. |
+| Sixth file added | The corrected preview mapped all six. In a separate refresh-only trial the queue remained failed and the library contained zero files. Keep the request on hold for staff review. |
+| Administrator recovery | Lidarr copied six files and switched monitoring to deluxe. The probe verified all six original expected track IDs against current file records. The lab independently checked the six files and sizes under the disposable music root. |
+
+### Adapter contract
+
+- Capture the request's album ID and trusted download ID before processing the failure. The isolated lab knows its sole queued album and records the download ID during the initial refresh. Production request creation and download-ID acquisition across multiple clients are still outside this probe.
+- Use the complete queue and manual import responses for that download. Fetch the album's releases and the tracks for the single preview release via `GET /api/v1/track?albumReleaseId=...`. Attach that query ID as trackReleaseId because the track response omits it. The default CLI adds a staff edition assessment when these fields are supplied. The standalone `--edition` mode previews a catalog match only.
+- Match by release ID and track membership. Use the release disambiguation field for the standard or deluxe label. Other labels stay unspecified. Never choose by title or count alone. Mixed mappings, conflicting album IDs and duplicate tracks fail closed.
+- For `--recovery`, retain albumId, releaseId and expectedIds from the hold. Supply fresh releases, tracks, trackReleaseId and files from the same Lidarr instance. Require a single monitored target release and positive-size file records for every track. A changed target requires a fresh review. This proves Lidarr library coverage, not playback or provenance of each file.
+
+The experiments cover one pinned Lidarr version, synthetic media and a local queue. A real permission failure, additional download clients and real-world metadata variation remain open in [#9](https://github.com/cryptnetworks/Lidseerr/issues/9). No production automation is enabled.

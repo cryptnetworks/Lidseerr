@@ -48,7 +48,7 @@ def fixture(folder, titles, tagged=True, multidisc=False):
             stream.write(struct.pack("<I", length - 8))
 
 
-def seed(root):
+def seed(root, editions=False):
     # Only a fresh lab database, while the service is stopped. No remote metadata.
     music = root / "music"
     music.mkdir()
@@ -69,18 +69,23 @@ def seed(root):
         insert("Albums", Id=1, ArtistMetadataId=1, ForeignAlbumId=str(uuid.uuid4()),
                Title=ALBUM, CleanTitle="silenttest", Images="[]", Monitored=0,
                AlbumType="Album", AnyReleaseOk=1, OldForeignAlbumIds="[]", SecondaryTypes="[]")
-        insert("AlbumReleases", Id=1, AlbumId=1, Title=ALBUM, ForeignReleaseId=str(uuid.uuid4()),
-               Status="Official", Duration=140000, TrackCount=4, Monitored=1,
-               Media='[{"mediumNumber":1,"format":"Digital Media"}]', OldForeignReleaseIds="[]")
-        for n, title in enumerate(TRACKS, 1):
-            insert("Tracks", Id=n, ForeignTrackId=str(uuid.uuid4()), Title=title, Explicit=0,
-                   Duration=35000, MediumNumber=1, AbsoluteTrackNumber=n, TrackNumber=str(n),
-                   ForeignRecordingId=str(uuid.uuid4()), AlbumReleaseId=1, ArtistMetadataId=1,
-                   TrackFileId=0)
+        catalog = [("Standard", TRACKS)]
+        if editions:
+            catalog.append(("Deluxe", TRACKS + ["Bonus", "Outro"]))
+        for release, (edition, titles) in enumerate(catalog, 1):
+            insert("AlbumReleases", Id=release, AlbumId=1, Title=ALBUM,
+                   Disambiguation=edition, ForeignReleaseId=str(uuid.uuid4()),
+                   Status="Official", Duration=35000 * len(titles), TrackCount=len(titles), Monitored=int(release == 1),
+                   Media='[{"mediumNumber":1,"format":"Digital Media"}]', OldForeignReleaseIds="[]")
+            for n, title in enumerate(titles, 1):
+                insert("Tracks", ForeignTrackId=str(uuid.uuid4()), Title=title, Explicit=0,
+                       Duration=35000, MediumNumber=1, AbsoluteTrackNumber=n, TrackNumber=str(n),
+                       ForeignRecordingId=str(uuid.uuid4()), AlbumReleaseId=release, ArtistMetadataId=1,
+                       TrackFileId=0)
 
 
 @contextmanager
-def server(root, command):
+def server(root, command, *, queue_lab=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -89,13 +94,21 @@ def server(root, command):
         f"<Config><BindAddress>127.0.0.1</BindAddress><Port>{port}</Port><ApiKey>{key}</ApiKey>"
         "<LaunchBrowser>False</LaunchBrowser><AuthenticationMethod>Forms</AuthenticationMethod>"
         "<AnalyticsEnabled>False</AnalyticsEnabled><UpdateAutomatically>False</UpdateAutomatically></Config>")
-    def get(route, **params):
+    def get(route, *, lab_files=None, **params):
         url = f"/api/v1/{route}?" + urllib.parse.urlencode(params)
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
         try:
-            connection.request("GET", url, headers={"X-Api-Key": key})
+            if queue_lab and route == "command":
+                payload = {"name": "RefreshMonitoredDownloads"}
+                if lab_files:
+                    payload = dict(name="ManualImport", files=lab_files, importMode="copy",
+                                   replaceExistingFiles=False)
+                connection.request("POST", url, json.dumps(payload),
+                                   {"X-Api-Key": key, "Content-Type": "application/json"})
+            else:
+                connection.request("GET", url, headers={"X-Api-Key": key})
             res = connection.getresponse()
-            if res.status != 200:
+            if res.status not in (200, 201):
                 raise RuntimeError(f"Unexpected HTTP status {res.status}")
             data = res.read(2_000_001)
             if len(data) > 2_000_000:

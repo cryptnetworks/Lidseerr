@@ -17,4 +17,4 @@ See the [product and architecture](docs/design.md) for scope, stack, and accepta
 
 ## Development probes
 
-[Album matching lab and results](probes/lidarr/README.md) covers read-only diagnostics against an isolated Lidarr instance.
+[Album matching lab and results](probes/lidarr/README.md) covers edition matching, live queue correlation and verified import recovery in a disposable Lidarr instance.

@@ -1,4 +1,4 @@
-import { diagnose, inspectFiles } from './match.mts';
+import { diagnose, inspectFiles, edition, recovery } from './match.mts';
 
 try {
   const chunks: Buffer[] = [];
@@ -10,7 +10,13 @@ try {
   }
   const input: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   const result =
-    process.argv[2] === '--lab-files' ? inspectFiles(input) : diagnose(input);
+    process.argv[2] === '--edition'
+      ? edition(input)
+      : process.argv[2] === '--recovery'
+        ? recovery(input)
+        : process.argv[2] === '--lab-files'
+          ? inspectFiles(input)
+          : diagnose(input);
   if (!result) throw new Error();
   console.log(JSON.stringify(result));
 } catch {
