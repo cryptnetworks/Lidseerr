@@ -52,3 +52,44 @@ test('transaction rollback leaves the database unchanged on schema conflict', ()
   assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 0);
   db.close();
 });
+
+test('version 1 upgrades preserve accounts and active sessions, and fail atomically on conflict', () => {
+  const db = new DatabaseSync(':memory:');
+  migrate(db, 'bootstrap');
+  db.exec(`
+   INSERT INTO users VALUES(1,'single','digest','listener',1);
+   INSERT INTO sessions VALUES('digest',1,1,2);
+   DELETE FROM invitations;
+   DROP TABLE jobs;
+   DROP TABLE followers;
+   DROP TABLE requests;
+   DROP TABLE album_snapshots;
+   DROP TABLE settings;
+   PRAGMA user_version=1;
+   CREATE TABLE jobs(conflict INTEGER);
+ `);
+  assert.throws(() => migrate(db), /jobs already exists/);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 1);
+  assert.equal(
+    db.prepare("SELECT name FROM sqlite_master WHERE name='requests'").get(),
+    undefined,
+  );
+  db.exec('DROP TABLE jobs');
+  migrate(db);
+  migrate(db);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 2);
+  assert.equal(
+    db
+      .prepare(
+        'SELECT username FROM sessions JOIN users ON sessions.userId=users.id',
+      )
+      .get()?.username,
+    'single',
+  );
+  assert.equal(db.prepare('SELECT 1 FROM invitations').get(), undefined);
+  assert.equal(db.prepare('SELECT revision FROM settings').get()?.revision, 1);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  db.exec('PRAGMA user_version=999');
+  assert.throws(() => migrate(db, 'another'), /Unsupported/);
+  db.close();
+});

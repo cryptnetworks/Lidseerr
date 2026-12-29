@@ -24,16 +24,8 @@ export function transaction<T>(db: DatabaseSync, work: () => T): T {
   }
 }
 
-export function migrate(db: DatabaseSync, setupCode?: string) {
-  db.exec(
-    'PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;',
-  );
-  transaction(db, () => {
-    const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (version === 1) return;
-    if (version !== 0 || !setupCode)
-      throw Error('Unsupported or uninitialized database');
-    db.exec(`
+function createAccounts(db: DatabaseSync, setupCode: string) {
+  db.exec(`
  CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE, password TEXT NOT NULL,
  role TEXT NOT NULL CHECK(role IN ('listener','moderator','admin')), enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)));
  CREATE TABLE sessions(hash TEXT PRIMARY KEY, userId INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -45,10 +37,93 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
  CREATE TABLE IF NOT EXISTS events(key TEXT,time INTEGER,actor TEXT,action TEXT,outcome TEXT);
  CREATE INDEX events_time ON events(time);
  PRAGMA user_version=1;`);
-    db.prepare('INSERT INTO invitations(hash,expires) VALUES(?,?)').run(
-      digest(setupCode),
-      Date.now() + 86400000,
-    );
+  db.prepare('INSERT INTO invitations(hash,expires) VALUES(?,?)').run(
+    digest(setupCode),
+    Date.now() + 86400000,
+  );
+}
+
+function createRequestStorage(db: DatabaseSync) {
+  const mbid = (
+    field: 'releaseGroup' | 'artistMbid',
+  ) => `TEXT NOT NULL COLLATE NOCASE CHECK(
+    length(CAST(${field} AS BLOB))=36 AND length(replace(${field},'-',''))=32
+    AND ${field} GLOB '????????-????-????-????-????????????'
+    AND ${field} NOT GLOB '*[^0-9a-fA-F-]*')`;
+  db.exec(`
+    CREATE TABLE settings(
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+      weeklyLimit INTEGER CHECK(weeklyLimit>=0),
+      rootFolderId INTEGER CHECK(rootFolderId>0),
+      qualityProfileId INTEGER CHECK(qualityProfileId>0),
+      metadataProfileId INTEGER CHECK(metadataProfileId>0)
+    ) STRICT;
+    INSERT INTO settings(id) VALUES(1);
+
+    CREATE TABLE album_snapshots(
+      id INTEGER PRIMARY KEY,
+      releaseGroup ${mbid('releaseGroup')},
+      artistMbid ${mbid('artistMbid')},
+      lidarrAlbumId INTEGER CHECK(lidarrAlbumId>0),
+      artist TEXT NOT NULL, title TEXT NOT NULL, observed INTEGER NOT NULL,
+      UNIQUE(id,releaseGroup)
+    ) STRICT;
+    CREATE TABLE requests(
+      id INTEGER PRIMARY KEY,
+      releaseGroup TEXT NOT NULL COLLATE NOCASE,
+      snapshotId INTEGER NOT NULL,
+      owner INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created INTEGER NOT NULL,
+      decision TEXT NOT NULL DEFAULT 'pending'
+        CHECK(decision IN ('pending','approved','declined','withdrawn')),
+      processing TEXT CHECK(processing IN ('queued','submitted','waiting','review','finished')),
+      CHECK(processing IS NULL OR decision='approved'),
+      FOREIGN KEY(snapshotId,releaseGroup) REFERENCES album_snapshots(id,releaseGroup)
+    ) STRICT;
+    CREATE UNIQUE INDEX active_release_group ON requests(releaseGroup)
+      WHERE decision IN ('pending','approved') AND processing IS NOT 'finished';
+    CREATE INDEX requests_quota ON requests(owner,created);
+    CREATE TABLE followers(
+      requestId INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
+      userId INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created INTEGER NOT NULL, PRIMARY KEY(requestId,userId)
+    ) STRICT;
+
+    CREATE TABLE jobs(
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL CHECK(kind IN ('maintenance','submit','reconcile','notify')),
+      requestId INTEGER REFERENCES requests(id),
+      generation INTEGER NOT NULL CHECK(generation>=0),
+      operationKey TEXT GENERATED ALWAYS AS
+        (kind||':'||coalesce(requestId,0)||':'||generation) STORED UNIQUE,
+      state TEXT NOT NULL DEFAULT 'queued'
+        CHECK(state IN ('queued','leased','complete','failed','review')),
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 5),
+      due INTEGER NOT NULL,
+      lease TEXT,
+      expires INTEGER,
+      CHECK((kind='maintenance')=(requestId IS NULL)),
+      CHECK(state<>'queued' OR attempts<5),
+      CHECK((state='leased')=(lease IS NOT NULL) AND (state='leased')=(expires IS NOT NULL))
+    ) STRICT;
+    CREATE INDEX jobs_pending ON jobs(state,due);
+    CREATE INDEX jobs_expiration ON jobs(expires) WHERE state='leased';
+    PRAGMA user_version=2;
+  `);
+}
+
+export function migrate(db: DatabaseSync, setupCode?: string) {
+  db.exec(
+    'PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;',
+  );
+  transaction(db, () => {
+    const version = db.prepare('PRAGMA user_version').get()?.user_version;
+    if (version === 2) return;
+    if (version === 0 && setupCode) createAccounts(db, setupCode);
+    else if (version !== 1)
+      throw Error('Unsupported or uninitialized database');
+    createRequestStorage(db);
   });
 }
 export function initialized(db: DatabaseSync) {
