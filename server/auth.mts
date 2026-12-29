@@ -136,10 +136,11 @@ export function accounts(
       deny();
     if (level === 'recent' && Date.now() - user.created > 300000)
       throw new ApiError(403, 'Sign out and sign back in to manage access.');
-    db.prepare('UPDATE sessions SET active=? WHERE hash=?').run(
-      Date.now(),
-      digest(req.cookies[name]!),
-    );
+    if (req.method !== 'GET' || req.headers['x-lidseerr-poll'] !== '1')
+      db.prepare('UPDATE sessions SET active=? WHERE hash=?').run(
+        Date.now(),
+        digest(req.cookies[name]!),
+      );
     return user;
   }
   function start(req: FastifyRequest, reply: FastifyReply, id: number) {

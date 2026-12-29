@@ -62,6 +62,21 @@ The harness seeds two releases of the same fictional album. It configures Lidarr
 
 The experiments cover one pinned Lidarr version, synthetic media and a local queue. Additional download clients and real-world metadata variation remain untested. No production automation is enabled.
 
+### Request-linked Import Assistance
+
+With application dependencies installed, run the edition lab with the Fastify and SQLite checks enabled. Use a launcher restricted to loopback as described below.
+
+```sh
+pnpm build
+python3 -B probes/lidarr/editions.py --delivery /path/to/isolated-launcher
+```
+
+The application runs without a Lidarr writer. The Python lab controls the disposable watch folder and the two copy-only imports. It passes the lab API key and generated account passwords to each application process over stdin. The processes share one SQLite database under the private temporary directory. No existing Lidseerr database, account or saved connection is needed.
+
+The first process creates an administrator, listener and moderator through the application, saves the checked Lidarr settings and seeds an approved, submitted request numbered 42. The fixture reads the actual synthetic artist and release-group MBIDs from Lidarr for artist 1 and album 1. The saved connection scope and verification timestamp bind the request to this lab. Request approval and search are exercised separately by the request workflow below.
+
+The application must find the download through the queue. The harness checks its fingerprint, the selected deluxe release MBID and all six track IDs. Standard release 1 is initially monitored. A missing sixth track on deluxe release 2 must create a linked hold. A corrected preview and the first five copied files must each leave the request on hold. Only verified 6/6 coverage with deluxe monitored may finish it. Each stage starts a fresh application process, including a final restart to verify persisted completion. The harness checks listener and moderator access, then checks that private queue and staff details stay out of listener responses.
+
 ## Artist and album targeting
 
 See the [M1 compatibility matrix](../../docs/lidarr-compatibility.md) for the before/after snapshots, write payloads, limitations and integration decision.

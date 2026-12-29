@@ -80,6 +80,28 @@ export const previewRead: Read = async (route, params) => {
   if (route === 'qualityprofile') return [{ id: 1, name: 'Any' }];
   if (route === 'rootfolder')
     return [{ id: 1, name: 'Preview music', accessible: true }];
+  if (route === 'queue')
+    return {
+      totalRecords: 1,
+      records: [
+        {
+          id: 1,
+          albumId: 10,
+          downloadId: 'preview-winter',
+          status: 'completed',
+          trackedDownloadState: 'importFailed',
+          statusMessages: [{ messages: ['Has missing tracks'] }],
+        },
+      ],
+    };
+  if (route === 'manualimport' && params?.downloadId === 'preview-winter')
+    return [1, 2, 3, 4, 5].map((id) => ({
+      downloadId: 'preview-winter',
+      album: { id: 10 },
+      albumReleaseId: 21,
+      tracks: [{ id }],
+      rejections: [{ reason: 'Has missing tracks' }],
+    }));
   if (route === 'artist' && params?.mbId)
     return artists.filter((a) => a.foreignArtistId === params.mbId);
   if (route === 'artist')

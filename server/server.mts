@@ -1,3 +1,5 @@
+import { registerProgress } from './progress.mts';
+import { registerNotifications, loadWebhook } from './notifications.mts';
 import { setupRegistry } from './setup.mts';
 import { acquireLock } from './lock.mts';
 import { inspectLidarr } from './lidarr-setup.mts';
@@ -26,7 +28,7 @@ import { openDatabase } from './database.mts';
 import { accounts, ApiError, body } from './auth.mts';
 import { DatabaseSync } from 'node:sqlite';
 import { privateDestination, bytes, secret } from './remote.mts';
-import { assistance, type Read } from './service.mts';
+import { type Read } from './service.mts';
 
 export function connection(address: string, key: string, http = false): Read {
   const url = privateDestination(address, key, http);
@@ -97,6 +99,7 @@ export async function application(
   publicBackdrops = '',
   media: Library[] = [],
   candidates: MediaCandidate[] = [],
+  webhook?: string,
 ) {
   const endpoint = new URL(origin);
   if (
@@ -240,40 +243,8 @@ export async function application(
       lidarr.read,
       lidarr.write,
     );
-  let busy = false;
-  function snapshot(admin: boolean) {
-    if (!lidarr) return { configured: false, cards: [] };
-    const cards = assistance(db, lidarr.read, lidarr.base, 'read').list();
-    return {
-      configured: true,
-      cards,
-      ...(admin ? { lidarr: lidarr.base } : {}),
-    };
-  }
-  app.get('/api/v1/holds', async (req) =>
-    snapshot(requireUser(req, 'staff').role === 'admin'),
-  );
-  app.post<{ Params: { action: string } }>(
-    '/api/v1/holds/:action',
-    async (req) => {
-      const user = requireUser(req, 'admin');
-      body(req);
-      if (!lidarr) throw new ApiError(409, 'Lidarr is not configured.');
-      if (busy) throw new ApiError(409, 'Another check is running.');
-      const service = assistance(db, lidarr.read, lidarr.base, user.username);
-      busy = true;
-      try {
-        let errors = 0;
-        if (req.params.action === 'scan') errors = await service.scan();
-        else if (!(await service.recheck(req.params.action)))
-          throw new ApiError(404, 'Hold not found.');
-        requireUser(req, 'admin');
-        return { ...snapshot(true), errors };
-      } finally {
-        busy = false;
-      }
-    },
-  );
+  registerProgress(app, db, lidarr, setup.submissionConfig, requireUser);
+  registerNotifications(app, db, requireUser, webhook);
   app.get('/api/v1/events', async (req) => {
     requireUser(req, 'admin');
     return db
@@ -331,6 +302,9 @@ if (import.meta.main) {
     env.PUBLIC_BACKDROPS,
     [],
     candidates,
+    env.DISCORD_WEBHOOK_FILE
+      ? loadWebhook(env.DISCORD_WEBHOOK_FILE)
+      : undefined,
   );
   app.addHook('onClose', async () => {
     db.close();

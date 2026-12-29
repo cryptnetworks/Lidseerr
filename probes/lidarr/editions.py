@@ -1,13 +1,16 @@
 """Real Lidarr queue and administrator recovery with disposable silent files only."""
 from contextlib import closing
+import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+from xml.etree import ElementTree
 
 from lab import TRACKS, fixture, seed, server
 
@@ -73,7 +76,40 @@ def corrected_files(items, folder, download_id, expected):
     return files
 
 
-def run(root, command):
+def delivery_checks(root, get, download_id):
+    # The application can read this temporary Lidarr instance only. Each check
+    # runs in a fresh process against the same private Lidseerr SQLite database.
+    config = ElementTree.parse(root / "config.xml")
+    artists = get("artist")
+    album = get("album/1")
+    require(len(artists) == 1 and artists[0]["id"] == album["artistId"] == 1,
+            "Unexpected artist identity")
+    releases = {r["id"]: r for r in album["releases"]}
+    require(set(releases) == {1, 2} and releases[1]["monitored"] and not releases[2]["monitored"],
+            "Unexpected initial edition")
+    app = root / "lidseerr"
+    app.mkdir(mode=0o700)
+    # Pass only the expected fingerprint. The application must learn the
+    # download from the private queue, even when this first check fails.
+    identity = json.dumps([1, download_id], separators=(",", ":"), ensure_ascii=False)
+    data = dict(port=int(config.findtext("Port")), key=config.findtext("ApiKey"),
+                artist=artists[0]["foreignArtistId"], group=album["foreignAlbumId"],
+                release=releases[2]["foreignReleaseId"],
+                fingerprint=hashlib.sha256(identity.encode()).hexdigest(),
+                tracks=sorted(t["id"] for t in get("track", albumReleaseId=2)),
+                passwords={name: secrets.token_urlsafe(32) for name in ("operator", "listener", "reviewer")})
+    script = Path(__file__).resolve().with_name("delivery.mts")
+
+    def check(stage):
+        subprocess.run(["node", str(script)], check=True, text=True, timeout=60,
+                       cwd=app, input=json.dumps(dict(data, stage=stage)),
+                       env={"HOME": str(app), "LIDSEERR_DATA": str(app),
+                            "TMPDIR": str(app), "PATH": os.environ["PATH"]})
+
+    return check
+
+
+def run(root, command, delivery=False):
     with server(root, command) as get:
         require(get("queue")["totalRecords"] == 0, "Expected new instance")
     seed(root, editions=True)
@@ -96,6 +132,8 @@ def run(root, command):
                 "Expected one known lab download")
         download_id = initial["records"][0]["downloadId"]
         require(download_id, "Missing download identity")
+        check = delivery_checks(root, get, download_id) if delivery else lambda _: None
+        check("start")
         for name, titles, release in [("standard", TRACKS, 1), ("deluxe", DELUXE, 2)]:
             fixture(root / name, titles)
             items = get("manualimport", folder=root / name, replaceExistingFiles="false")
@@ -120,6 +158,7 @@ def run(root, command):
                 and result["staff"]["edition"]["releaseId"] == 2
                 and result["staff"]["edition"]["missingTracks"] == 1, "Missing hold")
         print("hold", result)
+        check("hold")
         expected = [t["id"] for t in held["tracks"]]
         fixture(root / "corrected", DELUXE)
         (root / "corrected" / "06 - Outro.wav").rename(folder / "06 - Outro.wav")
@@ -130,12 +169,14 @@ def run(root, command):
         print("corrected preview", clean["staff"]["guidance"])
         files = corrected_files(items, folder, download_id, expected)
         require(not get("trackfile", albumId=1), "Preview must not count as recovery")
+        check("corrected")
         release_id = result["staff"]["edition"]["releaseId"]
         command_done(get, files[:-1])
         partial = probe(dict(**catalog(get, release_id), releaseId=release_id, expectedIds=expected,
                              files=get("trackfile", albumId=1)), "--recovery")
         require(partial == dict(state="incomplete", covered=5, expected=6), "Expected partial coverage")
         print("partial", partial)
+        check("partial")
         command_done(get, files[-1:])
         imported = get("trackfile", albumId=1)
         recovery = probe(dict(**catalog(get, release_id), releaseId=release_id, expectedIds=expected,
@@ -147,11 +188,15 @@ def run(root, command):
             require(path.is_relative_to(root / "music") and path.stat().st_size == item["size"],
                     "Invalid lab file evidence")
         print("recovery", recovery)
+        check("finished")
+        check("restart")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3):
-        sys.exit("Usage: python3 editions.py [DOTNET] LIDARR_EXECUTABLE_OR_DLL")
+    delivery = sys.argv[1:2] == ["--delivery"]
+    args = sys.argv[2:] if delivery else sys.argv[1:]
+    if len(args) not in (1, 2):
+        sys.exit("Usage: python3 editions.py [--delivery] [DOTNET] LIDARR_EXECUTABLE_OR_DLL")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="lidseerr-editions-") as temp:
-        run(Path(temp).resolve(), [str(Path(p).resolve(strict=True)) for p in sys.argv[1:]])
+        run(Path(temp).resolve(), [str(Path(p).resolve(strict=True)) for p in args], delivery)

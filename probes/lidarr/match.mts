@@ -286,6 +286,7 @@ export function recovery(input: unknown) {
   for (const track of input.tracks) {
     if (
       track.albumId !== input.albumId ||
+      (track.albumReleaseId != null && track.albumReleaseId !== release.id) ||
       !id(track.id) ||
       !remaining.delete(track.id)
     )
@@ -293,10 +294,11 @@ export function recovery(input: unknown) {
     if (
       track.hasFile === true &&
       id(track.trackFileId) &&
-      files.has(track.trackFileId)
+      files.delete(track.trackFileId)
     )
       covered++;
   }
+  if (covered === release.trackCount && files.size) return unknown;
   return {
     state: covered === release.trackCount ? 'imported' : 'incomplete',
     covered,

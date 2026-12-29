@@ -54,7 +54,7 @@ export async function recoverAdministrator(
         'PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE',
       );
       if (
-        db.prepare('PRAGMA user_version').get()?.user_version !== 4 ||
+        db.prepare('PRAGMA user_version').get()?.user_version !== 5 ||
         db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
         db.prepare('PRAGMA foreign_key_check').get()
       )
@@ -72,6 +72,9 @@ export async function recoverAdministrator(
       );
       db.exec(`DELETE FROM sessions;
         DELETE FROM invitations;
+        UPDATE notification_settings SET webhook=NULL;
+        UPDATE discord_delivery SET state='cancelled' WHERE state='queued';
+        UPDATE discord_delivery SET state='uncertain' WHERE state='sending';
         INSERT INTO request_history(requestId,time,action)
         SELECT id,unixepoch()*1000,'review' FROM requests WHERE processing='queued';
         UPDATE requests SET processing='review' WHERE processing='queued';

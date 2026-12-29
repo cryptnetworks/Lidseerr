@@ -53,7 +53,11 @@ test('transaction rollback leaves the database unchanged on schema conflict', ()
   db.close();
 });
 
-const removeWorkflow = `DROP TABLE submission_steps; DROP TABLE request_history;
+const removeProgress = `DROP TABLE notification_inbox; DROP TABLE discord_delivery;
+DROP TABLE notification_events; DROP TABLE notification_settings; DROP TABLE request_progress;`;
+const removeWorkflow =
+  removeProgress +
+  `DROP TABLE submission_steps; DROP TABLE request_history;
 DROP TABLE request_context; DROP TABLE auto_approval;`;
 
 test('version 1 upgrades preserve accounts and active sessions, and fail atomically on conflict', () => {
@@ -82,7 +86,7 @@ test('version 1 upgrades preserve accounts and active sessions, and fail atomica
   db.exec('DROP TABLE jobs');
   migrate(db);
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 4);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5);
   assert.equal(
     db
       .prepare(
@@ -140,7 +144,7 @@ test('v3 upgrades preserve configuration and never implicitly grant automatic ap
   );
   db.exec('DROP TABLE submission_steps');
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 4);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5);
   assert.equal(db.prepare('SELECT * FROM auto_approval').get(), undefined);
   assert.equal(
     db.prepare('SELECT weeklyLimit FROM settings WHERE setupComplete=1').get()
@@ -150,6 +154,37 @@ test('v3 upgrades preserve configuration and never implicitly grant automatic ap
   assert.equal(
     db.prepare('SELECT checked FROM connections').get()?.checked,
     42,
+  );
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  db.close();
+});
+
+test('v4 upgrades retain submitted work and private holds and roll back on a schema conflict', () => {
+  const db = new DatabaseSync(':memory:');
+  migrate(db, 'bootstrap');
+  db.exec(removeProgress);
+  db.exec(`INSERT INTO holds VALUES('scope','fingerprint','key','{}');
+  INSERT INTO users VALUES(1,'member','digest','listener',1);
+  INSERT INTO album_snapshots VALUES(1,'31018e7c-93de-440b-8235-47287816c4bf','1ee54860-a957-4a2a-9a5f-f30d407ecb9c',1,'Band','Album',7);
+  INSERT INTO requests(snapshotId,releaseGroup,owner,created,decision,processing)
+  SELECT id,releaseGroup,1,8,'approved','submitted' FROM album_snapshots;
+  PRAGMA user_version=4;
+  CREATE TABLE notification_inbox(bad INTEGER);`);
+  assert.throws(() => migrate(db));
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 4);
+  assert.equal(
+    db
+      .prepare("SELECT name FROM sqlite_master WHERE name='request_progress'")
+      .get(),
+    undefined,
+  );
+  db.exec('DROP TABLE notification_inbox');
+  migrate(db);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 5);
+  assert.equal(db.prepare('SELECT key FROM holds').get()?.key, 'key');
+  assert.equal(
+    db.prepare('SELECT processing FROM requests').get()?.processing,
+    'submitted',
   );
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   db.close();

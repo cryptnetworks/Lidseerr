@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance } from 'fastify';
 import { transaction } from './database.mts';
+import { notifyProgress } from './notifications.mts';
 import { claim } from './jobs.mts';
 import { fields, rows } from './media.mts';
 import { privateDestination, bytes } from './remote.mts';
@@ -115,6 +116,10 @@ function targetFor(
     JOIN users owner ON r.owner=owner.id AND owner.enabled=1
     JOIN users decider ON c.approvedBy=decider.id AND decider.enabled=1
     WHERE r.id=? AND r.decision='approved' AND r.processing='queued' AND
+    NOT EXISTS (SELECT 1 FROM holds h WHERE h.scope=c.scope AND
+      json_extract(h.data,'$.finding') IS NOT 'imported' AND
+      (json_extract(h.data,'$.target.group')=r.releaseGroup OR
+       json_extract(h.data,'$.albumId')=s.lidarrAlbumId)) AND
     ((c.automatic=0 AND decider.role IN ('admin','moderator')) OR
      (c.automatic=1 AND decider.id=owner.id AND EXISTS (SELECT 1 FROM auto_approval WHERE userId=owner.id)))`,
     )
@@ -276,10 +281,16 @@ export async function submitNext(
           "UPDATE requests SET processing=? WHERE id=? AND decision='approved' AND processing='queued'",
         )
         .run(outcome, job.requestId).changes
-    )
+    ) {
       db.prepare(
         'INSERT INTO request_history(requestId,time,action) VALUES(?,?,?)',
       ).run(job.requestId, now, outcome);
+      db.prepare('UPDATE request_progress SET due=0 WHERE requestId=?').run(
+        job.requestId,
+      );
+      if (outcome === 'finished')
+        notifyProgress(db, job.requestId, 'finished', now);
+    }
     db.prepare(
       "INSERT INTO events VALUES(?,?,'worker','album-submission',?)",
     ).run('request:' + job.requestId, now, outcome);

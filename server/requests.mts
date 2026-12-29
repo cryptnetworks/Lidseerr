@@ -12,6 +12,8 @@ import type {
 } from '../shared/contracts.mts';
 import { ApiError, body, deny } from './auth.mts';
 import { transaction } from './database.mts';
+import { notifyDecision } from './notifications.mts';
+import { progressFor } from './progress.mts';
 import { enqueue } from './jobs.mts';
 
 type Destination = { scope: string; revision: number };
@@ -172,6 +174,7 @@ export function registerRequests(
     )
       throw changed();
     record(actor, id, decision, reason, automatic);
+    notifyDecision(db, id, decision, Date.now());
     if (approved && !enqueue(db, 'submit', id, 1)) throw changed();
   }
 
@@ -307,7 +310,10 @@ export function registerRequests(
         me: actor.id,
         review: Number(review),
         delivery: Number(page === 'delivery'),
-      }) as (Omit<RequestItem, 'history' | 'canWithdraw' | 'requester'> & {
+      }) as (Omit<
+      RequestItem,
+      'history' | 'canWithdraw' | 'requester' | 'progress'
+    > & {
       canWithdraw: number;
       requester: string | null;
     })[];
@@ -318,6 +324,9 @@ export function registerRequests(
       ...item,
       canWithdraw: !!canWithdraw,
       ...(review && requester ? { requester } : {}),
+      ...(item.decision === 'approved'
+        ? { progress: progressFor(db, item.id, item.processing) }
+        : {}),
       history: history.all(item.id) as RequestItem['history'],
     }));
     return { items, quota: quota(actor), enabled: services.enabled };

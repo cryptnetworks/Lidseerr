@@ -1,3 +1,4 @@
+import { createNotificationTables } from './notifications.mts';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -119,12 +120,12 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
   );
   transaction(db, () => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (version === 4) return;
+    if (version === 5) return;
     if (version === 0 && setupCode) createAccounts(db, setupCode);
-    else if (version !== 1 && version !== 2 && version !== 3)
+    else if (version !== 1 && version !== 2 && version !== 3 && version !== 4)
       throw Error('Unsupported or uninitialized database');
     if (version === 0 || version === 1) createRequestStorage(db);
-    if (version !== 3)
+    if (version !== 3 && version !== 4)
       db.exec(`
      ALTER TABLE settings ADD COLUMN setupComplete INTEGER NOT NULL DEFAULT 0 CHECK(setupComplete IN (0,1));
      CREATE TABLE connections(
@@ -138,7 +139,8 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
      ) STRICT;
      PRAGMA user_version=3;
     `);
-    db.exec(`
+    if (version !== 4)
+      db.exec(`
     CREATE TABLE request_context(
       requestId INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE,
       scope TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -164,6 +166,23 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
     ) STRICT;
     PRAGMA user_version=4;
     `);
+    db.exec(`
+    CREATE TABLE request_progress(
+      requestId INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE,
+      attempted INTEGER NOT NULL,
+      checked INTEGER,
+      due INTEGER NOT NULL,
+      failed INTEGER NOT NULL CHECK(failed IN (0,1)),
+      state TEXT NOT NULL CHECK(state IN ('checking','searching','downloading','processing','waiting','review','hold','finished')),
+      library TEXT NOT NULL CHECK(library IN ('unknown','missing','partial','imported')),
+      covered INTEGER, expected INTEGER, albumId INTEGER,
+      download TEXT,
+      holdKey TEXT UNIQUE REFERENCES holds(key)
+    ) STRICT;
+    CREATE INDEX progress_due ON request_progress(due);
+    `);
+    createNotificationTables(db);
+    db.exec('PRAGMA user_version=5');
   });
 }
 export function initialized(db: DatabaseSync) {

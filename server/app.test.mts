@@ -69,6 +69,30 @@ test('bootstrap expires, races safely and stays locked after reopening', async (
   assert.equal((await operator.call('signup', first)).statusCode, 400);
   assert.equal(db.prepare('SELECT * FROM invitations').all().length, 0);
 });
+test('background reads require valid sessions without extending the idle window', async (t) => {
+  const { db, operator, code } = await lab(t);
+  await operator.enter('signup', { ...admin, code });
+  const prior = Date.now() - 60000;
+  db.prepare('UPDATE sessions SET active=?').run(prior);
+  const headers = { 'x-lidseerr-poll': '1' };
+  for (const path of [
+    'requests',
+    'requests/delivery',
+    'holds',
+    'notifications',
+  ]) {
+    assert.equal(
+      (await operator.call(path, undefined, headers)).statusCode,
+      200,
+    );
+  }
+  assert.equal(db.prepare('SELECT active FROM sessions').get()?.active, prior);
+  db.exec('UPDATE sessions SET active=1');
+  assert.equal(
+    (await operator.call('requests', undefined, headers)).statusCode,
+    401,
+  );
+});
 test('expired bootstrap is rejected', async (t) => {
   const { db, code, operator } = await lab(t);
   db.exec('UPDATE invitations SET expires=0');

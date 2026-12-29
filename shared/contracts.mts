@@ -1,4 +1,6 @@
 export type Card = {
+  requestId?: number;
+  stale?: boolean;
   key: string;
   title: string;
   artist: string;
@@ -97,7 +99,45 @@ export type Quota = {
   remaining: number | null;
   automatic: boolean;
 };
+export type Inbox = {
+  unread: number;
+  items: {
+    id: number;
+    title: string;
+    artist: string;
+    event: 'approved' | 'declined' | 'hold' | 'finished' | 'recovered';
+    time: number;
+    read: boolean;
+  }[];
+};
+export type NotificationSettings = {
+  configured: boolean;
+  enabled: boolean;
+  grace: number;
+  queued: number;
+  failed: number;
+  uncertain: number;
+};
+export type Progress = {
+  library: AlbumStatus['state'];
+  state:
+    | 'checking'
+    | 'searching'
+    | 'downloading'
+    | 'processing'
+    | 'waiting'
+    | 'review'
+    | 'hold'
+    | 'finished';
+  message: string;
+  checked?: number;
+  attempted: number;
+  stale: boolean;
+  covered?: number;
+  expected?: number;
+};
 export type RequestItem = {
+  progress?: Progress;
   id: number;
   title: string;
   artist: string;

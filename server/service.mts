@@ -8,6 +8,7 @@ export type Read = (
   params?: Record<string, string>,
 ) => Promise<unknown>;
 type Row = Record<string, unknown>;
+export type Queue = { records: Row[]; totalRecords: number };
 function row(x: unknown): x is Row {
   return !!x && typeof x === 'object' && !Array.isArray(x);
 }
@@ -18,7 +19,8 @@ function id(x: unknown): x is number {
   return typeof x === 'number' && Number.isSafeInteger(x) && x > 0;
 }
 function text(x: unknown) {
-  return typeof x === 'string'
+  return typeof x === 'string' &&
+    !/[/\\]|[a-f0-9]{32}|(?:api[ _-]?key|password|token)\s*[:=]/i.test(x)
     ? // eslint-disable-next-line no-control-regex -- strip control characters before display
       x.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 150)
     : '';
@@ -30,7 +32,7 @@ type Target = {
   releaseId: number;
   ids: number[];
 };
-type Hold = Card & { albumId: number; target?: Target };
+export type Hold = Card & { albumId: number; target?: Target };
 const uncertain = {
   finding: 'unknown',
   guidance:
@@ -52,11 +54,16 @@ export function assistance(
   const scope = hash(base);
   function list(): Card[] {
     return db
-      .prepare('SELECT data FROM holds WHERE scope=? ORDER BY rowid DESC')
+      .prepare(
+        `SELECT h.data,p.requestId,p.failed FROM holds h
+        LEFT JOIN request_progress p ON p.holdKey=h.key WHERE h.scope=? ORDER BY h.rowid DESC`,
+      )
       .all(scope)
       .map((r) => {
         const { albumId, target, ...card } = JSON.parse(String(r.data)) as Hold;
-        return card;
+        return typeof r.requestId === 'number'
+          ? { ...card, requestId: r.requestId, stale: !!r.failed }
+          : card;
       });
   }
   function event(key: string, action: string, status: string) {
@@ -69,15 +76,18 @@ export function assistance(
     );
   }
   function save(fingerprint: string, h: Hold, action: string) {
-    db.exec('BEGIN IMMEDIATE');
+    const outer = db.isTransaction;
+    const changed =
+      actor !== 'worker' || stored(fingerprint)?.finding !== h.finding;
+    if (!outer) db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare(
         'INSERT INTO holds VALUES(?,?,?,?) ON CONFLICT(scope,fingerprint) DO UPDATE SET data=excluded.data',
       ).run(scope, fingerprint, h.key, JSON.stringify(h));
-      event(h.key, action, h.finding);
-      db.exec('COMMIT');
+      if (changed) event(h.key, action, h.finding);
+      if (!outer) db.exec('COMMIT');
     } catch (e) {
-      db.exec('ROLLBACK');
+      if (!outer) db.exec('ROLLBACK');
       throw e;
     }
   }
@@ -90,6 +100,10 @@ export function assistance(
         !row(q) ||
         !rows(q.records) ||
         typeof q.totalRecords !== 'number' ||
+        !Number.isSafeInteger(q.totalRecords) ||
+        q.totalRecords < 0 ||
+        q.totalRecords > 1000 ||
+        q.records.length > 100 ||
         (page > 1 && total !== q.totalRecords)
       )
         throw Error();
@@ -106,10 +120,17 @@ export function assistance(
   }
   const fingerprint = (r: Row) =>
     hash(JSON.stringify([r.albumId, r.downloadId]));
+  function stored(fp: string) {
+    const prior = db
+      .prepare('SELECT data FROM holds WHERE scope=? AND fingerprint=?')
+      .get(scope, fp);
+    return prior ? (JSON.parse(String(prior.data)) as Hold) : undefined;
+  }
   async function inspect(
     h: Hold,
     q: Awaited<ReturnType<typeof queue>>,
     item?: Row,
+    knownAlbum?: Row,
   ) {
     const { albumId, target } = h;
     const current: Hold = {
@@ -121,7 +142,7 @@ export function assistance(
       title: h.title,
       ...uncertain,
     };
-    const album = await read('album/' + albumId);
+    const album = knownAlbum ?? (await read('album/' + albumId));
     if (
       !row(album) ||
       album.id !== albumId ||
@@ -166,6 +187,7 @@ export function assistance(
     const release = releases.find((r) => r.id === releaseId);
     if (
       !release ||
+      releases.filter((r) => r.id === releaseId).length !== 1 ||
       !text(release.foreignReleaseId) ||
       (target && release.foreignReleaseId !== target.release)
     )
@@ -201,7 +223,14 @@ export function assistance(
     const manual = preview ?? (await filesForReview());
     const result = diagnose({ ...data, ...catalog, manual });
     const staff = result.staff;
-    if (!staff || !('edition' in staff)) return current;
+    if (!staff || !('edition' in staff)) {
+      if (staff)
+        Object.assign(current, {
+          finding: staff.finding,
+          guidance: staff.guidance,
+        });
+      return current;
+    }
     const e = staff.edition;
     if (
       !row(e) ||
@@ -281,5 +310,5 @@ export function assistance(
       throw Error();
     }
   }
-  return { list, scan, recheck };
+  return { list, scan, recheck, queue, fingerprint, inspect, stored, save };
 }
