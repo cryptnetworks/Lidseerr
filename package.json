@@ -1,5 +1,5 @@
 {
-  "name": "@lidseerr/import-assistance",
+  "name": "lidseerr",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.25.0",
@@ -8,10 +8,15 @@
   },
   "scripts": {
     "build": "tsc --noEmit && vite build",
-    "start": "node server.mts",
-    "test": "node --test *.test.mts"
+    "start": "node server/server.mts",
+    "test": "node --test server/*.test.mts probes/lidarr/*.test.mts",
+    "init-db": "node server/database.mts",
+    "dev": "pnpm build && pnpm start"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/rate-limit": "^11.3.1",
+    "@heroicons/react": "^2.2.0",
     "fastify": "^5",
     "react": "^19",
     "react-dom": "^19"

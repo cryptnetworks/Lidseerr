@@ -1,6 +1,7 @@
+import type { Card } from '../shared/contracts.mts';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { diagnose, recovery } from '../../probes/lidarr/match.mts';
+import { diagnose, recovery } from '../probes/lidarr/match.mts';
 
 export type Read = (
   route: string,
@@ -28,19 +29,6 @@ type Target = {
   releaseId: number;
   ids: number[];
 };
-export type Card = {
-  key: string;
-  title: string;
-  artist: string;
-  finding: string;
-  guidance: string;
-  checked: number;
-  edition?: string;
-  monitored?: string;
-  mapped?: number;
-  expected?: number;
-  covered?: number;
-};
 type Hold = Card & { albumId: number; target?: Target };
 const uncertain = {
   finding: 'unknown',
@@ -54,9 +42,12 @@ function label(release: Row | undefined) {
     : 'unspecified';
 }
 
-export function assistance(db: DatabaseSync, read: Read, base: string) {
-  db.exec(`CREATE TABLE IF NOT EXISTS holds (scope TEXT, fingerprint TEXT, key TEXT UNIQUE, data TEXT, PRIMARY KEY(scope,fingerprint));
- CREATE TABLE IF NOT EXISTS events (key TEXT, time INTEGER, actor TEXT, action TEXT, outcome TEXT);`);
+export function assistance(
+  db: DatabaseSync,
+  read: Read,
+  base: string,
+  actor: string,
+) {
   const scope = hash(base);
   function list(): Card[] {
     return db
@@ -71,7 +62,7 @@ export function assistance(db: DatabaseSync, read: Read, base: string) {
     db.prepare('INSERT INTO events VALUES (?,?,?,?,?)').run(
       key,
       Date.now(),
-      'local-admin',
+      actor,
       action,
       status,
     );

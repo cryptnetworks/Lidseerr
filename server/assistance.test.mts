@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { connection, dashboard } from './server.mts';
+import { connection } from './server.mts';
 import { assistance, type Read } from './service.mts';
 
+import { migrate } from './database.mts';
 const base = 'http://127.0.0.1:8686/';
 const hidden = 'SECRET_DOWNLOAD';
 const record = {
@@ -54,7 +55,8 @@ function setup() {
     return data[route];
   };
   const db = new DatabaseSync(':memory:');
-  return { db, data, read, service: assistance(db, read, base) };
+  migrate(db, 'test');
+  return { db, data, read, service: assistance(db, read, base, 'test-admin') };
 }
 test('scan deduplicates and redacts diagnostic data in storage and response', async () => {
   const { db, service } = setup();
@@ -76,7 +78,7 @@ test('queue disappearance, partial coverage and wrong edition cannot clear a hol
   const { db, data, service, read } = setup();
   await service.scan();
   const { key } = service.list()[0];
-  const resumed = assistance(db, read, base);
+  const resumed = assistance(db, read, base, 'test-admin');
   data.queue = { totalRecords: 0, records: [] };
   await resumed.recheck(key);
   assert.notEqual(resumed.list()[0].finding, 'imported');
@@ -114,48 +116,6 @@ test('unavailable checks preserve previous evidence and audit the failure', asyn
     db.prepare("select * from events where outcome='unavailable'").all().length,
     1,
   );
-  db.close();
-});
-test('local API enforces access code, host and origin before reads and writes', async () => {
-  const { db, read } = setup();
-  const app = dashboard(db, read, base, 'local-fixture', 5056);
-  const host = '127.0.0.1:5056';
-  const headers = {
-    host,
-    authorization: 'Bearer local-fixture',
-    origin: 'http://' + host,
-  };
-  const url = '/api/holds/scan';
-  assert.equal(
-    (await app.inject({ url: '/api/holds', headers: { host } })).statusCode,
-    401,
-  );
-  assert.equal(
-    (
-      await app.inject({
-        method: 'POST',
-        url,
-        headers: { ...headers, origin: 'https://elsewhere.invalid' },
-      })
-    ).statusCode,
-    403,
-  );
-  assert.equal(
-    (
-      await app.inject({
-        method: 'POST',
-        url,
-        headers: { ...headers, host: 'elsewhere.invalid' },
-      })
-    ).statusCode,
-    403,
-  );
-  const res = await app.inject({ method: 'POST', url, headers });
-  assert.equal(res.statusCode, 200);
-  assert.equal(res.headers['cache-control'], 'no-store');
-  assert.equal(res.json().cards[0].finding, 'missing');
-  assert.ok(!res.body.includes(hidden));
-  await app.close();
   db.close();
 });
 test('connection rejects unapproved hosts, cleartext LAN and upstream commands', async () => {

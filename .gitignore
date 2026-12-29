@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.sqlite*
+.env*
+setup-code
+lidarr-key
+.lidseerr/
+data/
+*.log

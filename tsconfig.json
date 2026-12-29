@@ -9,5 +9,5 @@
     "types": ["node", "react", "react-dom"],
     "skipLibCheck": true
   },
-  "include": ["*.mts", "*.tsx"]
+  "include": ["*.mts", "server/*.mts", "web/*.tsx", "web/*.mts"]
 }

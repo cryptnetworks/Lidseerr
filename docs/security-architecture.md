@@ -1,6 +1,6 @@
 # Lidseerr security architecture
 
-**Accepted v0.1 design.** These are implementation requirements. No control has been tested in a running Lidseerr instance.
+**Accepted v0.1 design.** These are implementation requirements. See the [current implementation](../README.md) for tested behavior. This document also describes planned controls. In particular, operator recovery, managed key rotation, retention and deployment hardening are not complete. The current bootstrap uses an operator-only file and the Lidarr key stays outside SQLite.
 
 ## What we protect
 

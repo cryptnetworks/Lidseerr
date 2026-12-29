@@ -1,6 +1,6 @@
 # Lidseerr product and architecture
 
-Status | Accepted v0.1 design, implementation pending
+Status | Accepted v0.1 design, implementation in progress
 --- | ---
 Primary user | A listener with access to a shared music library
 First end-to-end goal | Request one album and verify its import without changing other albums
@@ -37,7 +37,7 @@ Start with albums and EPs supported by the configured metadata profile. A reques
 
 Administrators open Lidarr to resolve the issue, then request a fresh verification. A corrected preview moves to **Ready for review**. Only full library coverage for the original trusted target can transition the hold to **Verified** and notify followers. Preserve the target across restart and audit each check. Changed or missing evidence requires review. Do not add a force-complete action.
 
-The [local administrator preview](../tools/import-assistance/README.md) proves this workflow before shared authentication and request binding. Release acceptance includes the incomplete deluxe album scenario, access controls, restart, outage and recovery tests.
+The [integrated dashboard](import-assistance.md) uses the main application’s accounts, permissions and shared database. Request binding remains open. Release acceptance includes the incomplete deluxe album scenario, access controls, restart, outage and recovery tests.
 
 ## How a request progresses
 
@@ -61,12 +61,12 @@ Run one application process serving the compiled web client, REST API and backgr
 | --- | --- | --- |
 | Client | React 19, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS, Headless UI, Heroicons, React Intl | Static assets, responsive screens and cached status queries |
 | Server | Node.js 24 LTS, strict TypeScript, Fastify, JSON Schema and OpenAPI | One language across the app, validated boundaries and a documented REST API |
-| Storage | SQLite via better-sqlite3 in WAL mode, Drizzle and versioned SQL migrations | Transactional writes, no separate database service for a single replica |
+| Storage | Node SQLite in WAL mode and versioned SQL migrations | Transactional writes, no separate database service for a single replica |
 | Background work | SQLite jobs with leases, bounded retries and backoff | Work survives restarts without Redis |
 | Tooling | pnpm workspace, Vitest, Playwright, GitHub Actions | Shared lockfile, integration tests and browser coverage |
 | Distribution | Non-root Docker image for amd64 and arm64, Compose example | Straightforward installation on home servers and NAS hosts |
 
-Use pnpm with a committed lockfile, ESLint and Prettier. Validate both native SQLite and Argon2id dependencies on linux/amd64 and linux/arm64 before release. Use Node’s built-in test runner for dependency-free integration probes. The full application uses Vitest and Playwright.
+Use pnpm with a committed lockfile, ESLint and Prettier. Validate the built-in Node SQLite and Argon2id APIs on linux/amd64 and linux/arm64 before release. Use Node’s built-in test runner for dependency-free integration probes. The full application uses Vitest and Playwright.
 
 The cost of this choice is a single writable instance on local storage. Revisit PostgreSQL when concurrent writers or multiple replicas become a real requirement.
 

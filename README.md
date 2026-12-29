@@ -1,24 +1,64 @@
 # Lidseerr
 
-A self-hosted music request app for Lidarr, inspired by [Seerr](https://docs.seerr.dev/).
+A self-hosted music request application for Lidarr, inspired by [Seerr](https://docs.seerr.dev/).
 
-**In development.** The first release aims to let listeners find an album, request it, and follow its progress through import. Administrators control approvals and Lidarr settings.
+**Development build.** The main application now includes local accounts, invitations, role management, Import Assistance, a Lidarr connection check and an activity log. Browsing, submitting music requests, approval automation and notifications are still planned.
 
-See the [product and architecture](docs/design.md) for scope, stack, and acceptance tests. There is no runnable release yet.
+## Run locally
 
-## Import Assistance
+Use Node 24.12 or later in the Node 24 line and pnpm 11.25. Run from the repository root on a trusted machine. No Lidarr connection is required to create accounts.
 
-[Run the local administrator preview](tools/import-assistance/README.md) to review stalled imports, compare editions and verify recovery after correcting a match in Lidarr. This is a core v0.1 workflow. The preview runs separately from the planned multi-user app.
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm build
+pnpm test
+pnpm init-db
+pnpm start
+```
 
-## Design and delivery
+Open [Lidseerr on loopback](http://127.0.0.1:5056). The initialization command prints the path to a private setup code file. Enter its contents once to create the first administrator. Use a password of 15–256 characters. The setup code expires after 24 hours. Before the first account exists, run `pnpm init-db --renew` to replace an expired code. After setup, remove the spent code file. Later launches require only `pnpm start` unless you changed the client.
 
-- [Selective Seerr frontend reuse](docs/frontend-reuse.md)
-- [Security architecture](docs/security-architecture.md)
-- [Threat model and verification plan](docs/security-verification.md)
-- [GitHub milestones](https://github.com/cryptnetworks/Lidseerr/milestones)
+Use **People** to generate a one-use invitation, share the code privately and have the recipient select **Use an invitation**. Invitations expire after 24 hours. Administrators can revoke unused codes. Changes to roles, access or invitations require an administrator sign-in within five minutes. Changing someone's access signs them out. Self-demotion and self-disablement are blocked.
 
-[MIT license](LICENSE)
+| Access | Capabilities |
+| --- | --- |
+| Listener | Sign in and change own password. No import diagnostics or staff data. |
+| Moderator | Listener access plus read-only Import Assistance. |
+| Administrator | Scan and recheck imports, open Lidarr, test connectivity, manage accounts and invitations, review recent activity. |
 
-## Development probes
+Changing a password revokes other sessions. Sessions expire after 30 minutes idle or seven days absolute. There is no password reset or offline administrator recovery command yet. Keep a second trusted administrator and protected backups. Do not use this development build for public deployment.
 
-[Album matching lab and results](probes/lidarr/README.md) covers edition matching, live queue correlation and verified import recovery in a disposable Lidarr instance.
+## Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| LIDSEERR_DATA | Local persistent directory, default `~/.lidseerr`. Use the same value for initialization and startup. |
+| PORT | Loopback port, default 5056. |
+| PUBLIC_ORIGIN | Exact origin without a trailing slash. Defaults to loopback HTTP. For an HTTPS reverse proxy on the same host, use the public HTTPS origin, preserve its Host and keep the upstream private. |
+| LIDARR_URL | Optional administrator-supplied Lidarr address. See the [integration guide](docs/import-assistance.md). |
+| LIDARR_KEY_FILE | Optional owner-only file containing the API key. Required when configuring Lidarr. |
+
+The server binds to 127.0.0.1. Use plain HTTP only for local development. The reverse proxy must terminate TLS for remote access. The application ignores forwarded headers and applies login limits per connecting IP, so users sharing a proxy also share that limit. The unauthenticated `GET /health` endpoint checks database availability.
+
+## From the standalone Import Assistance preview
+
+Stop the old console. Back up its database and keep the original. **Instead of** the fresh initialization command, run this once with a new data directory.
+
+```sh
+pnpm init-db "$HOME/.lidseerr-assistance/holds.sqlite"
+```
+
+This copies the trusted preview database through SQLite backup, then adds accounts, invitations and sessions in a versioned transaction. It refuses to overwrite an existing application database. The old access code has no authority here. Create the first administrator and use the same Lidarr base URL to see the original holds. If you need to roll back, stop the new application and use the untouched original with the old version. New account and event changes do not transfer back.
+
+For ongoing backups, stop the application and copy the entire private data directory, including any SQLite sidecar files. Protect it as sensitive user data. Restoring a copy can restore sessions and unused invitations. Invalidate them before reopening access.
+
+## Development
+
+The client lives in `web/`, the API in `server/` and shared data contracts in `shared/`. The build rejects server and lab code in the browser bundle. The current implementation uses Node SQLite in WAL mode and explicit versioned SQL. Account data, hashed sessions, invitations, holds and audit events share one database. The API uses Argon2id for passwords. The setup and invitation codes are high-entropy credentials stored as hashes in SQLite.
+
+- [Import Assistance and Lidarr configuration](docs/import-assistance.md)
+- [Product and architecture](docs/design.md)
+- [Security architecture](docs/security-architecture.md) and [verification plan](docs/security-verification.md)
+- [Frontend reuse policy](docs/frontend-reuse.md)
+- [Disposable matching lab](probes/lidarr/README.md)
+- [GitHub milestones](https://github.com/cryptnetworks/Lidseerr/milestones) · [MIT license](LICENSE)

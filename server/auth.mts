@@ -1,0 +1,307 @@
+import { argon2, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { digest, initialized, token, transaction } from './database.mts';
+
+import type { Role } from '../shared/contracts.mts';
+type Member = { id: number; username: string; role: Role; created: number };
+const day = 86400000;
+const idle = 1800000;
+const life = 7 * day;
+let pending = 0;
+export class ApiError extends Error {
+  statusCode: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.statusCode = status;
+  }
+}
+export function deny(): never {
+  throw new ApiError(403, 'Access denied.');
+}
+export function body(
+  req: FastifyRequest,
+  ...keys: string[]
+): Record<string, string> {
+  const value = req.body as Record<string, unknown>;
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    Object.keys(value).length !== keys.length ||
+    keys.some((k) => !Object.hasOwn(value, k) || typeof value[k] !== 'string')
+  )
+    throw new ApiError(400, 'Unexpected fields.');
+  return value as Record<string, string>;
+}
+async function derive(
+  password: string,
+  salt = randomBytes(16).toString('hex'),
+) {
+  if (pending >= 4) throw new ApiError(429, 'Please try again shortly.');
+  pending++;
+  try {
+    const key = await new Promise<Buffer>((resolve, reject) =>
+      argon2(
+        'argon2id',
+        {
+          message: password,
+          nonce: Buffer.from(salt, 'hex'),
+          parallelism: 1,
+          memory: 19456,
+          passes: 2,
+          tagLength: 32,
+        },
+        (err, result) => (err ? reject(err) : resolve(result)),
+      ),
+    );
+    return salt + ':' + key.toString('hex');
+  } finally {
+    pending--;
+  }
+}
+function validate(password: string) {
+  if (password.length < 15 || password.length > 256)
+    throw new ApiError(400, 'Use a password with 15–256 characters.');
+}
+async function verify(password: string, stored?: string) {
+  const candidate = await derive(password, stored?.split(':')[0]);
+  if (!stored || !timingSafeEqual(Buffer.from(stored), Buffer.from(candidate)))
+    throw new ApiError(401, 'Incorrect username or password.');
+}
+
+export function accounts(
+  app: FastifyInstance,
+  db: DatabaseSync,
+  secure: boolean,
+) {
+  const name = secure ? '__Host-lidseerr' : 'lidseerr-dev';
+  const options = {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure,
+  };
+  const authLimit = {
+    config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+  };
+  function event(user: string, action: string, key: string) {
+    db.prepare('INSERT INTO events VALUES(?,?,?,?,?)').run(
+      key,
+      Date.now(),
+      user,
+      action,
+      'success',
+    );
+  }
+  function session(req: FastifyRequest, touch = true) {
+    const raw = req.cookies[name] ?? '';
+    const now = Date.now();
+    const found = db
+      .prepare(
+        `SELECT u.id,u.username,u.role,s.created FROM sessions s JOIN users u ON u.id=s.userId
+ WHERE s.hash=? AND u.enabled=1 AND s.active>? AND s.created>?`,
+      )
+      .get(digest(raw), now - idle, now - life) as Member | undefined;
+    if (found && touch)
+      db.prepare('UPDATE sessions SET active=? WHERE hash=?').run(
+        now,
+        digest(raw),
+      );
+    return found;
+  }
+  function requireUser(
+    req: FastifyRequest,
+    level: 'user' | 'staff' | 'admin' | 'recent' = 'user',
+  ) {
+    const user = session(req);
+    if (!user) throw new ApiError(401, 'Sign in again.');
+    if (
+      req.method !== 'GET' &&
+      req.headers['x-csrf-token'] !== digest('csrf:' + req.cookies[name])
+    )
+      deny();
+    if (level !== 'user' && user.role === 'listener') deny();
+    if ((level === 'admin' || level === 'recent') && user.role !== 'admin')
+      deny();
+    if (level === 'recent' && Date.now() - user.created > 300000)
+      throw new ApiError(403, 'Sign out and sign back in to manage access.');
+    return user;
+  }
+  function start(req: FastifyRequest, reply: FastifyReply, id: number) {
+    const raw = token(),
+      now = Date.now();
+    db.prepare(
+      'DELETE FROM sessions WHERE hash=? OR active<=? OR created<=?',
+    ).run(digest(req.cookies[name] ?? ''), now - idle, now - life);
+    db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(
+      digest(raw),
+      id,
+      now,
+      now,
+    );
+    reply.setCookie(name, raw, { ...options, maxAge: life / 1000 });
+    return { ok: true };
+  }
+  app.get('/api/v1/session', async (req) => {
+    const user = session(req, false);
+    return user
+      ? {
+          user: { id: user.id, username: user.username, role: user.role },
+          csrf: digest('csrf:' + req.cookies[name]),
+        }
+      : { setup: !initialized(db) };
+  });
+  app.post('/api/v1/signup', authLimit, async (req, reply) => {
+    const { code, username, password } = body(
+      req,
+      'code',
+      'username',
+      'password',
+    );
+    if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(username))
+      throw new ApiError(
+        400,
+        'Use 3–40 letters, digits, dots, dashes or underscores.',
+      );
+    validate(password);
+    const hash = digest(code.trim());
+    const invalid = () => new ApiError(400, 'Invalid or expired code.');
+    if (
+      !db
+        .prepare('SELECT 1 FROM invitations WHERE hash=? AND expires>?')
+        .get(hash, Date.now())
+    )
+      throw invalid();
+    const stored = await derive(password);
+    return transaction(db, () => {
+      const invite = db
+        .prepare(
+          'DELETE FROM invitations WHERE hash=? AND expires>? RETURNING issuer',
+        )
+        .get(hash, Date.now());
+      if (!invite) throw invalid();
+      const firstAdmin = invite.issuer === null;
+      if (firstAdmin !== !initialized(db)) throw invalid();
+      if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username))
+        throw new ApiError(409, 'Username already taken.');
+      const result = db
+        .prepare('INSERT INTO users(username,password,role) VALUES(?,?,?)')
+        .run(username, stored, firstAdmin ? 'admin' : 'listener');
+      event(username, 'join', String(result.lastInsertRowid));
+      return start(req, reply, Number(result.lastInsertRowid));
+    });
+  });
+  app.post('/api/v1/login', authLimit, async (req, reply) => {
+    const { username, password } = body(req, 'username', 'password');
+    const account = db
+      .prepare('SELECT * FROM users WHERE enabled=1 AND username=?')
+      .get(username);
+    await verify(password, account?.password as string | undefined);
+    if (
+      !account ||
+      !db
+        .prepare(
+          'SELECT 1 FROM users WHERE id=? AND enabled=1 AND password=? AND role=?',
+        )
+        .get(account.id, account.password, account.role)
+    )
+      deny();
+    return start(req, reply, Number(account.id));
+  });
+  app.post('/api/v1/logout', async (req, reply) => {
+    requireUser(req);
+    db.prepare('DELETE FROM sessions WHERE hash=?').run(
+      digest(req.cookies[name]!),
+    );
+    reply.clearCookie(name, options);
+    return { ok: true };
+  });
+  app.post('/api/v1/password', authLimit, async (req, reply) => {
+    const user = requireUser(req);
+    const { current, password } = body(req, 'current', 'password');
+    validate(password);
+    const stored = db
+      .prepare('SELECT password FROM users WHERE id=?')
+      .get(user.id)!.password as string;
+    await verify(current, stored);
+    const updated = await derive(password);
+    return transaction(db, () => {
+      if (requireUser(req).id !== user.id) deny();
+      db.prepare('UPDATE users SET password=? WHERE id=?').run(
+        updated,
+        user.id,
+      );
+      db.prepare('DELETE FROM sessions WHERE userId=?').run(user.id);
+      event(user.username, 'password-change', String(user.id));
+      return start(req, reply, user.id);
+    });
+  });
+  app.get('/api/v1/access', async (req) => {
+    requireUser(req, 'admin');
+    return {
+      members: db
+        .prepare('SELECT id,username,role,enabled FROM users ORDER BY id')
+        .all(),
+      invites: db
+        .prepare(
+          'SELECT id,expires FROM invitations WHERE issuer IS NOT NULL AND expires>?',
+        )
+        .all(Date.now()),
+    };
+  });
+  app.post('/api/v1/invite', async (req) => {
+    const user = requireUser(req, 'recent');
+    body(req);
+    const code = token();
+    transaction(db, () => {
+      db.prepare('DELETE FROM invitations WHERE expires<=?').run(Date.now());
+      const id = db
+        .prepare('INSERT INTO invitations(hash,expires,issuer) VALUES(?,?,?)')
+        .run(digest(code), Date.now() + day, user.id).lastInsertRowid;
+      event(user.username, 'invite', String(id));
+    });
+    return { code };
+  });
+  app.post('/api/v1/revoke', async (req) => {
+    const user = requireUser(req, 'recent'),
+      { id } = body(req, 'id');
+    if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) deny();
+    transaction(db, () => {
+      if (
+        !db
+          .prepare('DELETE FROM invitations WHERE issuer IS NOT NULL AND id=?')
+          .run(id).changes
+      )
+        throw new ApiError(404, 'Invitation unavailable.');
+      event(user.username, 'revoke', id);
+    });
+    return { ok: true };
+  });
+  app.post('/api/v1/member', async (req) => {
+    const user = requireUser(req, 'recent'),
+      { id, role, enabled } = body(req, 'id', 'role', 'enabled');
+    if (
+      !/^[1-9]\d*$/.test(id) ||
+      !Number.isSafeInteger(Number(id)) ||
+      Number(id) === user.id ||
+      !['admin', 'moderator', 'listener'].includes(role) ||
+      !['0', '1'].includes(enabled)
+    )
+      deny();
+    transaction(db, () => {
+      if (
+        !db
+          .prepare('UPDATE users SET role=?,enabled=? WHERE id=? AND id<>?')
+          .run(role, Number(enabled), Number(id), user.id).changes
+      )
+        deny();
+      db.prepare('DELETE FROM sessions WHERE userId=?').run(id);
+      if (role !== 'admin' || enabled === '0')
+        db.prepare('DELETE FROM invitations WHERE issuer=?').run(id);
+      event(user.username, enabled === '0' ? 'disable' : 'grant-' + role, id);
+    });
+    return { ok: true };
+  });
+  return requireUser;
+}
