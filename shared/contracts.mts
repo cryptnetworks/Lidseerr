@@ -91,3 +91,43 @@ export type SetupStatus = {
   complete: boolean;
   services: SetupService[];
 };
+
+export type Quota = {
+  limit: number | null;
+  remaining: number | null;
+  automatic: boolean;
+};
+export type RequestItem = {
+  id: number;
+  title: string;
+  artist: string;
+  group: string;
+  type: string;
+  created: number;
+  observedAt: number;
+  decision: 'pending' | 'approved' | 'declined' | 'withdrawn';
+  processing: 'queued' | 'submitted' | 'waiting' | 'review' | 'finished' | null;
+  relation: 'owner' | 'following' | 'other';
+  requester?: string;
+  canWithdraw: boolean;
+  history: { time: number; action: string; reason: string }[];
+};
+export type RequestState = {
+  active?: {
+    id: number;
+    relation: RequestItem['relation'];
+    decision: 'pending' | 'approved';
+  };
+  quota: Quota;
+  configured: boolean;
+  enabled: boolean;
+};
+export type RequestList = {
+  items: RequestItem[];
+  quota: Quota;
+  enabled: boolean;
+};
+export type RequestPolicy = {
+  limit: number | null;
+  members: { id: number; username: string; automatic: boolean }[];
+};

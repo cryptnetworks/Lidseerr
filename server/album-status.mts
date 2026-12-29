@@ -202,6 +202,7 @@ export async function albumStatus(
   read: Read,
   item: Music,
   profileId?: number,
+  lookupRelease?: Row,
 ): Promise<AlbumStatus> {
   const group = mbid(item.mbid),
     artist = mbid(item.artistMbid);
@@ -216,6 +217,7 @@ export async function albumStatus(
         profileId,
         item.type,
         item.secondaryTypes,
+        lookupRelease,
       );
       return { state: 'missing', profile, observedAt: Date.now(), tracks: [] };
     }

@@ -3,7 +3,15 @@ import { acquireLock } from './lock.mts';
 import { inspectLidarr } from './lidarr-setup.mts';
 import { registerJobs } from './jobs.mts';
 import { lidarrCatalog, registerDiscover } from './discover.mts';
-import { validSearch } from './lookup.mts';
+import { albumStatus } from './album-status.mts';
+import { registerRequests } from './requests.mts';
+import {
+  registerSubmissionWorker,
+  submissionWriter,
+} from './submission-worker.mts';
+import type { Write } from './submission.mts';
+import { rows } from './media.mts';
+import { validSearch, refreshSelection } from './lookup.mts';
 import {
   mediaCandidates,
   type MediaCandidate,
@@ -23,7 +31,7 @@ import { assistance, type Read } from './service.mts';
 export function connection(address: string, key: string, http = false): Read {
   const url = privateDestination(address, key, http);
   return async (route, params) => {
-    const catalog = route === 'artist';
+    const catalog = route === 'artist' && !params;
     const oneParam = Object.keys(params ?? {}).length === 1;
     const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
     const term = params?.term ?? '';
@@ -31,9 +39,7 @@ export function connection(address: string, key: string, http = false): Read {
       (route === 'artist/lookup' || route === 'album/lookup') &&
       oneParam &&
       (validSearch(term) ||
-        (route === 'artist/lookup' &&
-          term.startsWith('mbid:') &&
-          uuid.test(term.slice(5))));
+        (term.startsWith('mbid:') && uuid.test(term.slice(5))));
     const albums =
       route === 'album' &&
       oneParam &&
@@ -45,6 +51,8 @@ export function connection(address: string, key: string, http = false): Read {
       );
     if (
       !catalog &&
+      !(route === 'artist' && oneParam && uuid.test(params?.mbId ?? '')) &&
+      !(/^command(?:\/[1-9]\d{0,9})?$/.test(route) && !params) &&
       !lookup &&
       !albums &&
       !art &&
@@ -81,7 +89,7 @@ export function connection(address: string, key: string, http = false): Read {
   };
 }
 
-type Integration = { base: string; read: Read };
+type Integration = { base: string; read: Read; write?: Write };
 export async function application(
   db: DatabaseSync,
   origin: string,
@@ -182,14 +190,56 @@ export async function application(
   const requireUser = accounts(app, db, endpoint.protocol === 'https:');
   registerJobs(app, db, (req) => requireUser(req, 'admin'));
   const setup = setupRegistry(db, lidarr, candidates);
-  const replace = registerDiscover(
+  const discovery = registerDiscover(
     app,
     requireUser,
     [...media, ...setup.libraries, ...(catalog ? [catalog.library] : [])],
     catalog,
     setup.metadataProfile,
   );
-  setup.register(app, requireUser, replace);
+  setup.register(app, requireUser, discovery.replaceLibrary);
+  registerRequests(app, db, requireUser, {
+    resolve: discovery.resolveAlbum,
+    config: setup.submissionConfig,
+    enabled: !!lidarr?.write,
+    verify(item) {
+      return discovery.bounded(async () => {
+        const config = setup.submissionConfig();
+        if (!lidarr || !config)
+          throw new ApiError(
+            409,
+            'Finish Lidarr setup before requesting music.',
+          );
+        const { fresh, release } = await refreshSelection(lidarr.read, item);
+        let profile = config.metadata;
+        if (!fresh.localId) {
+          const artists = rows(
+            await lidarr.read('artist', { mbId: fresh.artistMbid! }),
+          );
+          if (
+            artists.length > 1 ||
+            (artists.length === 1 &&
+              (artists[0].foreignArtistId !== fresh.artistMbid ||
+                typeof artists[0].metadataProfileId !== 'number'))
+          )
+            throw new ApiError(
+              409,
+              'Artist information changed. Refresh Discover.',
+            );
+          if (artists.length) profile = Number(artists[0].metadataProfileId);
+        }
+        return albumStatus(lidarr.read, fresh, profile, release);
+      });
+    },
+  });
+  if (lidarr?.write)
+    registerSubmissionWorker(
+      app,
+      db,
+      setup.submissionConfig,
+      lidarr.read,
+      lidarr.write,
+    );
   let busy = false;
   function snapshot(admin: boolean) {
     if (!lidarr) return { configured: false, cards: [] };
@@ -256,14 +306,19 @@ if (import.meta.main) {
   const port = Number(env.PORT ?? 5056);
   const origin = env.PUBLIC_ORIGIN ?? 'http://127.0.0.1:' + port;
   let integration: Integration | undefined;
-  if (env.LIDARR_URL || env.LIDARR_KEY_FILE) {
+  if (env.LIDARR_URL || env.LIDARR_KEY_FILE || env.LIDARR_SUBMISSION_URL) {
     const file = env.LIDARR_KEY_FILE,
       base = env.LIDARR_URL?.replace(/\/?$/, '/');
     if (!base || !file)
       throw Error('Provide LIDARR_URL and an owner-only LIDARR_KEY_FILE.');
+    const key = secret(file),
+      http = env.ALLOW_PRIVATE_HTTP === '1';
     integration = {
       base,
-      read: connection(base, secret(file), env.ALLOW_PRIVATE_HTTP === '1'),
+      read: connection(base, key, http),
+      write: env.LIDARR_SUBMISSION_URL
+        ? submissionWriter(base, key, http, env.LIDARR_SUBMISSION_URL)
+        : undefined,
     };
   }
   const candidates = mediaCandidates(env);

@@ -75,6 +75,13 @@ const rule = (name: string, allowed = true) => ({
 export const previewRead: Read = async (route, params) => {
   const term = params?.term?.toLowerCase() ?? '';
   if (term === 'outage') throw Error('Simulated outage');
+  if (route === 'system/status')
+    return { appName: 'Lidarr', version: '3.1.6.5079' };
+  if (route === 'qualityprofile') return [{ id: 1, name: 'Any' }];
+  if (route === 'rootfolder')
+    return [{ id: 1, name: 'Preview music', accessible: true }];
+  if (route === 'artist' && params?.mbId)
+    return artists.filter((a) => a.foreignArtistId === params.mbId);
   if (route === 'artist')
     return artists.map((a) => ({
       ...a,
@@ -90,6 +97,7 @@ export const previewRead: Read = async (route, params) => {
     return albums.filter(
       (a) =>
         a.title.toLowerCase().includes(term) ||
+        term === 'mbid:' + a.foreignAlbumId ||
         a.artist.artistName.toLowerCase().includes(term),
     );
   if (route === 'album')

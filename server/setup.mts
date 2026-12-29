@@ -279,5 +279,21 @@ export function setupRegistry(
       .get()?.metadataProfileId;
     return typeof id === 'number' ? id : undefined;
   }
-  return { libraries, register, metadataProfile };
+  function submissionConfig() {
+    const row = current('Lidarr');
+    if (!row) return;
+    const settings = db
+      .prepare(
+        'SELECT rootFolderId AS root, qualityProfileId AS quality, metadataProfileId AS metadata FROM settings WHERE id=1',
+      )
+      .get() as { root: number; quality: number; metadata: number };
+    if (
+      ![settings.root, settings.quality, settings.metadata].every(
+        (id) => Number.isSafeInteger(id) && id > 0,
+      )
+    )
+      return;
+    return { ...settings, scope: row.scope, revision: row.checked };
+  }
+  return { libraries, register, metadataProfile, submissionConfig };
 }

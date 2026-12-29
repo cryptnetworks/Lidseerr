@@ -60,6 +60,82 @@ const selection = (item: Music) => ({
   artist: item.artistMbid ?? '',
 });
 
+test('Discover through approval uses fresh identity and coverage, and a saved read connection leaves delivery paused', async (t) => {
+  let changed = false;
+  const { db, post, discover, app, headers } = await fixture(
+    t,
+    async (route, params) => {
+      const result = await previewRead(route, params);
+      if (
+        changed &&
+        route === 'album/lookup' &&
+        params?.term?.startsWith('mbid:')
+      )
+        return [{ ...(result as object[])[0], albumType: 'EP' }];
+      return result;
+    },
+  );
+  const [partial, imported] = (await discover('Winter Sky')).json().shelves[0]
+    .items as Music[];
+  const request = { ...selection(partial), follow: '' };
+  assert.equal((await post('requests/create', request)).statusCode, 409);
+  db.exec("UPDATE users SET role='admin'");
+  const { check, revision } = (
+    await post('setup/check', { source: 'Lidarr' })
+  ).json();
+  const saved = await post('setup/save', {
+    source: 'Lidarr',
+    check,
+    revision: String(revision),
+    root: '1',
+    quality: '1',
+    metadata: '1',
+    library: '',
+  });
+  assert.equal(saved.statusCode, 200);
+  db.exec("UPDATE users SET role='listener'");
+  assert.equal(
+    (await post('requests/create', request, undefined, 'invalid')).statusCode,
+    403,
+  );
+  changed = true;
+  assert.equal((await post('requests/create', request)).statusCode, 502);
+  changed = false;
+  assert.equal(
+    (await post('requests/create', { ...selection(imported), follow: '' }))
+      .statusCode,
+    409,
+  );
+  const created = (await post('requests/create', request)).json();
+  assert.equal(created.active.decision, 'pending');
+  assert.equal(created.enabled, false);
+  const approval = {
+    id: String(created.active.id),
+    decision: 'approved',
+    reason: '',
+  };
+  assert.equal((await post('requests/decide', approval)).statusCode, 403);
+  db.exec("UPDATE users SET role='moderator'");
+  assert.equal((await post('requests/decide', approval)).statusCode, 200);
+  const deliveries = (
+    await app.inject({ url: '/api/v1/requests/delivery', headers })
+  ).json();
+  assert.equal(deliveries.enabled, false);
+  assert.equal(deliveries.items[0].processing, 'queued');
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM jobs WHERE kind='submit' AND state='queued'",
+      )
+      .get()?.n,
+    1,
+  );
+  assert.equal(
+    db.prepare('SELECT count(*) AS n FROM submission_steps').get()?.n,
+    0,
+  );
+});
+
 test('listener goes from recent additions or search to the same verified album, with each recheck reading fresh evidence', async (t) => {
   let reads = 0;
   const { discover, post } = await fixture(t, async (path, p) => {

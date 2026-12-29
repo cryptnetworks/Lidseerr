@@ -179,3 +179,39 @@ export async function lookupArtist(
     ),
   ];
 }
+
+// A request must still match the exact credit and release group when it leaves
+// the discovery cache. Never use a free-text match as the submission target.
+export async function refreshSelection(read: Read, item: Music) {
+  const group = identity(item.mbid);
+  const candidates = await load(read, 'album/lookup', {
+    term: 'mbid:' + group,
+  });
+  if (candidates.length !== 1) invalid();
+  const fresh = album(candidates[0]);
+  if (
+    fresh.mbid !== group ||
+    fresh.artistMbid !== identity(item.artistMbid) ||
+    fresh.type?.toLowerCase() !== item.type?.toLowerCase() ||
+    (item.localId && item.localId !== fresh.localId)
+  )
+    invalid();
+  if (fresh.localId) return { fresh };
+  const releases = rows(candidates[0].releases);
+  const selected = releases.filter((r) => r.monitored === true);
+  if (
+    selected.length !== 1 ||
+    releases.some((r) => typeof r.monitored !== 'boolean') ||
+    !Array.isArray(candidates[0].secondaryTypes) ||
+    candidates[0].secondaryTypes.length !== fresh.secondaryTypes?.length
+  )
+    invalid();
+  const edition = identity(selected[0].foreignReleaseId);
+  if (
+    releases.some(
+      (r) => r !== selected[0] && identity(r.foreignReleaseId) === edition,
+    )
+  )
+    invalid();
+  return { fresh, release: selected[0] };
+}

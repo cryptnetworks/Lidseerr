@@ -422,26 +422,25 @@ export function registerDiscover(
       };
     },
   );
+  function resolveAlbum({ source, id, group, artist }: Record<string, string>) {
+    if (source !== 'Lidarr' || !safeId(id))
+      throw new ApiError(400, 'Invalid album selection.');
+    const selected = albums.get(albumKey(id, group, artist));
+    if (!selected)
+      throw new ApiError(
+        404,
+        'Select the album from a current search or library result.',
+      );
+    return selected;
+  }
   app.post(
     '/api/v1/album',
     { config: { rateLimit: { max: 60, timeWindow: 60000 } } },
     async (req) => {
       authorize(req);
-      const { source, id, group, artist } = body(
-        req,
-        'source',
-        'id',
-        'group',
-        'artist',
+      const selected = resolveAlbum(
+        body(req, 'source', 'id', 'group', 'artist'),
       );
-      if (source !== 'Lidarr' || !safeId(id))
-        throw new ApiError(400, 'Invalid album selection.');
-      const selected = albums.get(albumKey(id, group, artist));
-      if (!selected)
-        throw new ApiError(
-          404,
-          'Select the album from a current search or library result.',
-        );
       if (!lidarr)
         return {
           state: 'unknown',
@@ -513,7 +512,7 @@ export function registerDiscover(
     },
   );
 
-  return function replaceLibrary(library: Library) {
+  function replaceLibrary(library: Library) {
     const order = ['Plex', 'Jellyfin', 'Navidrome', 'Lidarr'];
     libraries = [
       ...libraries.filter((l) => l.name !== library.name),
@@ -525,5 +524,6 @@ export function registerDiscover(
     artists.clear();
     albums.clear();
     images.clear();
-  };
+  }
+  return { replaceLibrary, resolveAlbum, bounded };
 }

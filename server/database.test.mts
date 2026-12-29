@@ -53,9 +53,13 @@ test('transaction rollback leaves the database unchanged on schema conflict', ()
   db.close();
 });
 
+const removeWorkflow = `DROP TABLE submission_steps; DROP TABLE request_history;
+DROP TABLE request_context; DROP TABLE auto_approval;`;
+
 test('version 1 upgrades preserve accounts and active sessions, and fail atomically on conflict', () => {
   const db = new DatabaseSync(':memory:');
   migrate(db, 'bootstrap');
+  db.exec(removeWorkflow);
   db.exec(`
    INSERT INTO users VALUES(1,'single','digest','listener',1);
    INSERT INTO sessions VALUES('digest',1,1,2);
@@ -78,7 +82,7 @@ test('version 1 upgrades preserve accounts and active sessions, and fail atomica
   db.exec('DROP TABLE jobs');
   migrate(db);
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 4);
   assert.equal(
     db
       .prepare(
@@ -98,6 +102,7 @@ test('version 1 upgrades preserve accounts and active sessions, and fail atomica
 test('v2 settings survive the wizard upgrade and a failed migration rolls back', () => {
   const db = new DatabaseSync(':memory:');
   migrate(db, 'first');
+  db.exec(removeWorkflow);
   db.exec(`ALTER TABLE settings DROP COLUMN setupComplete;
  UPDATE settings SET revision=7,weeklyLimit=2;
  PRAGMA user_version=2;`);
@@ -113,5 +118,39 @@ test('v2 settings survive the wizard upgrade and a failed migration rolls back',
     },
     { revision: 7, weeklyLimit: 2, setupComplete: 0 },
   );
+  db.close();
+});
+
+test('v3 upgrades preserve configuration and never implicitly grant automatic approval', () => {
+  const db = new DatabaseSync(':memory:');
+  migrate(db, 'bootstrap');
+  db.exec(removeWorkflow);
+  db.exec(`PRAGMA user_version=3;
+ INSERT INTO users VALUES(1,'owner','digest','admin',1);
+ INSERT INTO connections VALUES('Lidarr','scope','3.1.6.5079','','Library',42);
+ UPDATE settings SET setupComplete=1,weeklyLimit=4;
+ CREATE TABLE submission_steps(conflict INTEGER);`);
+  assert.throws(() => migrate(db), /submission_steps already exists/);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 3);
+  assert.equal(
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE name='request_context'")
+      .get(),
+    undefined,
+  );
+  db.exec('DROP TABLE submission_steps');
+  migrate(db);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 4);
+  assert.equal(db.prepare('SELECT * FROM auto_approval').get(), undefined);
+  assert.equal(
+    db.prepare('SELECT weeklyLimit FROM settings WHERE setupComplete=1').get()
+      ?.weeklyLimit,
+    4,
+  );
+  assert.equal(
+    db.prepare('SELECT checked FROM connections').get()?.checked,
+    42,
+  );
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   db.close();
 });

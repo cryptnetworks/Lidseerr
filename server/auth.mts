@@ -326,6 +326,8 @@ export function accounts(
       )
         deny();
       db.prepare('DELETE FROM sessions WHERE userId=?').run(id);
+      if (enabled === '0')
+        db.prepare('DELETE FROM auto_approval WHERE userId=?').run(id);
       if (role !== 'admin' || enabled === '0')
         db.prepare('DELETE FROM invitations WHERE issuer=?').run(id);
       event(user.username, enabled === '0' ? 'disable' : 'grant-' + role, id);

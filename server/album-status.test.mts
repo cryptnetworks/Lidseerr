@@ -151,6 +151,10 @@ test('clean absence, no files and partial coverage remain distinct', async () =>
   const missing = await albumStatus(read, { ...item, type: 'EP' }, 5);
   assert.equal(missing.state, 'missing');
   assert.equal(missing.profile, 'allowed');
+  assert.equal(
+    (await albumStatus(read, item, 4, { status: 'Unrecognized' })).profile,
+    'unknown',
+  );
   assert.ok(missing.observedAt);
   assert.equal(
     (await albumStatus(read, { ...item, localId: '15' }, 5)).reason,

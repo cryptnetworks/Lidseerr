@@ -119,12 +119,13 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
   );
   transaction(db, () => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (version === 3) return;
+    if (version === 4) return;
     if (version === 0 && setupCode) createAccounts(db, setupCode);
-    else if (version !== 1 && version !== 2)
+    else if (version !== 1 && version !== 2 && version !== 3)
       throw Error('Unsupported or uninitialized database');
-    if (version !== 2) createRequestStorage(db);
-    db.exec(`
+    if (version === 0 || version === 1) createRequestStorage(db);
+    if (version !== 3)
+      db.exec(`
      ALTER TABLE settings ADD COLUMN setupComplete INTEGER NOT NULL DEFAULT 0 CHECK(setupComplete IN (0,1));
      CREATE TABLE connections(
       source TEXT PRIMARY KEY CHECK(source IN ('Lidarr','Plex','Jellyfin','Navidrome')),
@@ -136,6 +137,32 @@ export function migrate(db: DatabaseSync, setupCode?: string) {
       CHECK((source='Lidarr')=(library=''))
      ) STRICT;
      PRAGMA user_version=3;
+    `);
+    db.exec(`
+    CREATE TABLE request_context(
+      requestId INTEGER PRIMARY KEY REFERENCES requests(id) ON DELETE CASCADE,
+      scope TEXT NOT NULL, revision INTEGER NOT NULL,
+      approvedBy INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      automatic INTEGER NOT NULL DEFAULT 0 CHECK(automatic IN (0,1)),
+      reason TEXT NOT NULL DEFAULT '' CHECK(length(reason)<=240),
+      type TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE request_history(
+      requestId INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
+      time INTEGER NOT NULL, action TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT '' CHECK(length(reason)<=240)
+    ) STRICT;
+    CREATE INDEX request_timeline ON request_history(requestId,time);
+    CREATE TABLE auto_approval(
+      userId INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+    ) STRICT;
+    CREATE TABLE submission_steps(
+      requestId INTEGER NOT NULL REFERENCES requests(id),
+      step TEXT NOT NULL CHECK(step IN ('artist','album/monitor','command')),
+      started INTEGER NOT NULL, accepted INTEGER, albumId INTEGER, commandId INTEGER,
+      PRIMARY KEY(requestId,step)
+    ) STRICT;
+    PRAGMA user_version=4;
     `);
   });
 }
