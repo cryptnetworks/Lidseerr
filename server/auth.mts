@@ -96,8 +96,9 @@ export function accounts(
   const loginLimit = app.createRateLimit({
     max: 6,
     timeWindow: '1 minute',
+    // The login route validates this field before calling the in-memory limiter.
     keyGenerator: (req) =>
-      digest(body(req, 'username', 'password').username.toLowerCase()),
+      'login:' + (req.body as { username: string }).username.toLowerCase(),
   });
   function event(user: string, action: string, key: string) {
     db.prepare('INSERT INTO events VALUES(?,?,?,?,?)').run(
@@ -215,11 +216,11 @@ export function accounts(
   });
   app.post('/api/v1/login', authLimit, async (req, reply) => {
     const { username, password } = body(req, 'username', 'password');
+    if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(username) || password.length > 256)
+      throw new ApiError(401, 'Incorrect username or password.');
     const limit = await loginLimit(req);
     if (!limit.isAllowed && limit.isExceeded)
       throw new ApiError(429, 'Too many attempts. Try again in a minute.');
-    if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(username) || password.length > 256)
-      throw new ApiError(401, 'Incorrect username or password.');
     const account = db
       .prepare('SELECT * FROM users WHERE enabled=1 AND username=?')
       .get(username);

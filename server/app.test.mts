@@ -193,7 +193,7 @@ test('authentication attempts are throttled', async (t) => {
   assert.equal((await operator.call('login', {})).statusCode, 429);
 });
 
-test('case-insensitive account throttling holds across different client addresses', async (t) => {
+test('case-insensitive account throttling holds across addresses and passwords', async (t) => {
   const { app } = await lab(t);
   const login = (username: string, i: number) =>
     app.inject({
@@ -201,7 +201,7 @@ test('case-insensitive account throttling holds across different client addresse
       method: 'POST',
       headers: { host: new URL(origin).host, origin },
       remoteAddress: '192.0.2.' + i,
-      payload: { username, password },
+      payload: { username, password: password + i },
     });
   for (let i = 1; i <= 6; i++)
     assert.equal((await login('Anonymous', i)).statusCode, 401);
