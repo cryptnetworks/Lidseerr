@@ -1,6 +1,6 @@
 # Lidseerr product and architecture
 
-| Status                | v0.1 scope and design, implementation in progress. Security decisions await maintainer review in #3. |
+| Status                | v0.1 scope and design, implementation in progress. The maintainer accepted D1–D7 for development in the #3 decision record. |
 | --------------------- | ---------------------------------------------------------------------------------------------------- |
 | Primary user          | A listener with access to a shared music library                                                     |
 | First end-to-end goal | Request one album and verify its import without changing other albums                                |
