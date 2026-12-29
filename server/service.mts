@@ -55,15 +55,35 @@ export function assistance(
   function list(): Card[] {
     return db
       .prepare(
-        `SELECT h.data,p.requestId,p.failed FROM holds h
+        `SELECT h.key,h.data,p.requestId,p.failed FROM holds h
         LEFT JOIN request_progress p ON p.holdKey=h.key WHERE h.scope=? ORDER BY h.rowid DESC`,
       )
       .all(scope)
       .map((r) => {
-        const { albumId, target, ...card } = JSON.parse(String(r.data)) as Hold;
-        return typeof r.requestId === 'number'
-          ? { ...card, requestId: r.requestId, stale: !!r.failed }
-          : card;
+        // A restored hold may contain private evidence or legacy fields. Only
+        // project the current staff view. The link comes from request progress.
+        const saved = JSON.parse(String(r.data)) as Hold;
+        const card: Card = {
+          key: String(r.key),
+          title: text(saved.title),
+          artist: text(saved.artist),
+          finding: text(saved.finding) || uncertain.finding,
+          guidance: text(saved.guidance) || uncertain.guidance,
+          checked: id(saved.checked) ? saved.checked : 0,
+        };
+        for (const field of ['edition', 'monitored'] as const) {
+          if (typeof saved[field] === 'string')
+            card[field] = text(saved[field]);
+        }
+        for (const field of ['mapped', 'expected', 'covered'] as const) {
+          const count = saved[field];
+          if (count === 0 || id(count)) card[field] = count;
+        }
+        if (id(r.requestId)) {
+          card.requestId = r.requestId;
+          card.stale = !!r.failed;
+        }
+        return card;
       });
   }
   function event(key: string, action: string, status: string) {
