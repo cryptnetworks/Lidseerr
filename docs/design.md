@@ -31,6 +31,14 @@ Start with albums and EPs supported by the configured metadata profile. A reques
 - The review queue shows age, artist, album, requester, latest check and any action needed. Record who approved, declined or retried. Keep technical diagnostics separate from public messages.
 - Include in-app updates and an optional Discord webhook for a private staff channel. Send album, event and a link. Omit listener identity and raw error text. Delivery failure must never retry a Lidarr operation.
 
+## Import Assistance is required for v0.1
+
+[Issue #42](https://github.com/cryptnetworks/Lidseerr/issues/42) tracks the dedicated dashboard. A completed download with a confirmed matching hold suspends acquisition retries. Listeners see **Import under review**. Staff see a sanitized reason, monitored and detected editions, mapped track counts, last observation and guidance.
+
+Administrators open Lidarr to resolve the issue, then request a fresh verification. A corrected preview moves to **Ready for review**. Only full library coverage for the original trusted target can transition the hold to **Verified** and notify followers. Preserve the target across restart and audit each check. Changed or missing evidence requires review. Do not add a force-complete action.
+
+The [local administrator preview](../tools/import-assistance/README.md) proves this workflow before shared authentication and request binding. Release acceptance includes the incomplete deluxe album scenario, access controls, restart, outage and recovery tests.
+
 ## How a request progresses
 
 Keep moderation, processing and library evidence separate. A search may finish without finding anything. A manual import may satisfy a request without any search.

@@ -2,9 +2,13 @@
 
 A self-hosted music request app for Lidarr, inspired by [Seerr](https://docs.seerr.dev/).
 
-**Design stage.** The first release aims to let listeners find an album, request it, and follow its progress through import. Administrators control approvals and Lidarr settings.
+**In development.** The first release aims to let listeners find an album, request it, and follow its progress through import. Administrators control approvals and Lidarr settings.
 
 See the [product and architecture](docs/design.md) for scope, stack, and acceptance tests. There is no runnable release yet.
+
+## Import Assistance
+
+[Run the local administrator preview](tools/import-assistance/README.md) to review stalled imports, compare editions and verify recovery after correcting a match in Lidarr. This is a core v0.1 workflow. The preview runs separately from the planned multi-user app.
 
 ## Design and delivery
 

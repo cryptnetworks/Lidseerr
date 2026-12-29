@@ -1,0 +1,26 @@
+{
+  "name": "@lidseerr/import-assistance",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "start": "node server.mts",
+    "test": "node --test *.test.mts"
+  },
+  "dependencies": {
+    "fastify": "^5",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5.9",
+    "vite": "^8"
+  }
+}
