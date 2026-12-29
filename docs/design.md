@@ -1,6 +1,6 @@
-# Lidseerr design proposal
+# Lidseerr product and architecture
 
-Status | Proposed for v0.1
+Status | Accepted v0.1 design, implementation pending
 --- | ---
 Primary user | A listener with access to a shared music library
 First end-to-end goal | Request one album and verify its import without changing other albums
@@ -49,14 +49,16 @@ The [selective Seerr reuse decision](frontend-reuse.md) covers presentation only
 
 Run one application process serving the compiled web client, REST API and background worker. A single container and one persistent local volume should be enough alongside an existing Lidarr instance.
 
-| Layer | Proposed choice | Reason |
+| Layer | Selected technology | Reason |
 | --- | --- | --- |
-| Client | React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS | Static assets, responsive screens and cached status queries |
-| Server | Node.js LTS, strict TypeScript, Fastify, JSON Schema and OpenAPI | One language across the app, validated boundaries and a documented REST API |
-| Storage | SQLite in WAL mode, Drizzle and versioned SQL migrations | Transactional writes, no separate database service for a single replica |
+| Client | React 19, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS, Headless UI, Heroicons, React Intl | Static assets, responsive screens and cached status queries |
+| Server | Node.js 24 LTS, strict TypeScript, Fastify, JSON Schema and OpenAPI | One language across the app, validated boundaries and a documented REST API |
+| Storage | SQLite via better-sqlite3 in WAL mode, Drizzle and versioned SQL migrations | Transactional writes, no separate database service for a single replica |
 | Background work | SQLite jobs with leases, bounded retries and backoff | Work survives restarts without Redis |
 | Tooling | pnpm workspace, Vitest, Playwright, GitHub Actions | Shared lockfile, integration tests and browser coverage |
 | Distribution | Non-root Docker image for amd64 and arm64, Compose example | Straightforward installation on home servers and NAS hosts |
+
+Use pnpm with a committed lockfile, ESLint and Prettier. Validate both native SQLite and Argon2id dependencies on linux/amd64 and linux/arm64 before release. Use Node’s built-in test runner for dependency-free integration probes. The full application uses Vitest and Playwright.
 
 The cost of this choice is a single writable instance on local storage. Revisit PostgreSQL when concurrent writers or multiple replicas become a real requirement.
 
@@ -80,7 +82,7 @@ The [API documentation](https://lidarr.audio/docs/api/) and [upstream OpenAPI sp
 
 ## Security and operations
 
-See the [security architecture draft](security-architecture.md) and [threat model and verification plan](security-verification.md) for proposed controls, assumptions and unresolved risks.
+See the [security architecture](security-architecture.md) and [threat model and verification plan](security-verification.md) for required controls, assumptions and residual risks.
 
 Use Argon2id for passwords, expiring single-use hashed invitations, revocable server sessions and HttpOnly SameSite cookies with Secure under HTTPS. Require HTTPS for remote access. Validate origin and CSRF tokens on writes. Rate-limit login, lookup and request creation. Enforce role and object access on every route.
 
@@ -90,7 +92,7 @@ Ship a SQLite-aware backup and restore procedure, test migrations against a rest
 
 ## Delivery order and acceptance
 
-Before implementation, review trust boundaries, operator assumptions and test requirements in M0.
+The security architecture applies to all milestones. Keep disposable integration probes outside shipped application code.
 
 1. **Lidarr compatibility test.** Use an isolated disposable instance and test library. Compare before and after state for new and existing artists, excluded EPs, partial albums and already imported albums. Confirm no unrelated changes and no broad searches. Record the version and remaining limitations.
 2. **One complete request.** Build setup, login, search, album detail, approval, submission and status. Demonstrate a real import in the isolated library. Test a search with no result and a manual import. Neither a mock response nor a successful command proves import.

@@ -1,6 +1,6 @@
 # Lidseerr security architecture
 
-**M0 review draft for v0.1.** Selective Seerr presentation reuse is agreed. The controls and deployment defaults below are proposals awaiting review and implementation. No control has been tested in a running Lidseerr instance.
+**Accepted v0.1 design.** These are implementation requirements. No control has been tested in a running Lidseerr instance.
 
 ## What we protect
 
@@ -23,14 +23,14 @@ Run API, services and worker in one non-root container. These modules share a pr
 
 A compromised host or application process can misuse credentials available at runtime. Restrict network access to required destinations, isolate Lidarr from public ingress and document credential rotation after compromise. Treat the Lidarr key as privileged even if the UI only exposes limited actions.
 
-## Decisions for review
+## Decisions
 
 ### Browser and identity
 
 - Serve the built client and API from one configured HTTPS origin. Bind the upstream port privately. Trust forwarding headers only from configured proxies that replace inbound values. Reject unexpected hosts and cross-origin writes. Permit HTTP only for explicit loopback development.
 - Supply a high-entropy bootstrap token through an operator-mounted secret. Submit it in a request body, never a URL. Atomically consume it with creation of the first administrator. Disable setup permanently after success. Fail closed on unreadable or missing initialized storage. Require explicit operator initialization for a new database.
 - Use invite-only local accounts initially. Store password hashes with Argon2id using a maintained library and benchmark parameters on supported NAS hardware. Store only digests of expiring random invitation and session tokens. Rate-limit login, setup, invitation redemption and expensive lookups by source and account where applicable.
-- Prefer revocable server sessions over long-lived browser tokens. Use a random opaque `__Host-lidseerr` cookie with Secure, HttpOnly, SameSite=Lax, Path=/ and no Domain. Rotate on authentication and privilege changes. Revoke on logout, disablement or password reset. Proposed limits are 30 minutes idle and 7 days absolute. Background polling must not extend idle sessions.
+- Prefer revocable server sessions over long-lived browser tokens. Use a random opaque `__Host-lidseerr` cookie with Secure, HttpOnly, SameSite=Lax, Path=/ and no Domain. Rotate on authentication and privilege changes. Revoke on logout, disablement or password reset. Limits are 30 minutes idle and 7 days absolute. Background polling must not extend idle sessions.
 - Require exact origin checks and session-bound CSRF tokens for authenticated writes. Protect unauthenticated forms with origin checks and JSON-only requests. GET routes must have no side effects. Deny cross-origin API access by default.
 - Send private responses with `Cache-Control: no-store`. Clear client caches on logout or user change. Start with a same-origin content security policy that excludes inline scripts, external connections, framing, objects and base URL overrides. Serve scripts and fonts locally. Render metadata as text and use local artwork placeholders until a safe image path exists.
 
@@ -56,7 +56,7 @@ A blanket private-address ban would prevent common home installations. Instead, 
 - Prefer verified HTTPS, including a private CA when needed. A private HTTP Lidarr endpoint requires explicit operator opt-in on an isolated network and exposes the API key to observers there. Never disable certificate validation.
 - Use separate clients for Lidarr, optional Discord delivery and artwork. Discord accepts only approved HTTPS webhook destinations. Never forward Lidarr headers. Prefer Lidarr-hosted cover routes by ID. Reject arbitrary image URLs, oversized payloads and active content. Use a placeholder on failure.
 - Store integration secrets using a maintained authenticated-encryption library with independent nonces, key version and integration identity bound to the encrypted record. Keep the master key separate from SQLite. If unavailable, stop affected work and report a sanitized configuration error. Never regenerate the key silently.
-- Log event IDs, internal actor and target IDs, outcomes and reason codes. Omit request bodies, raw upstream responses, filesystem paths, search terms, tokens and webhook URLs. Restrict audit access to administrators. Proposed retention is 30 days for operational logs and 90 days for audit events. Document request history separately before beta.
+- Log event IDs, internal actor and target IDs, outcomes and reason codes. Omit request bodies, raw upstream responses, filesystem paths, search terms, tokens and webhook URLs. Restrict audit access to administrators. Default retention is 30 days for operational logs and 90 days for audit events. Keep request history until account deletion, then remove follows and anonymize retained requests. Expire unredeemed invitations after 24 hours. Require authentication within the last five minutes for sensitive changes.
 
 ## Album matching holds
 
@@ -72,7 +72,13 @@ This is the first safety-sensitive integration case to prove in [#9](https://git
 
 Use consistent SQLite snapshots and encrypted backups with separate key custody. On restore, invalidate sessions and outstanding invitations, pause outbound jobs, reconcile existing Lidarr state, then explicitly resume. Never replay an uncertain submission after a timeout or restore. Losing both the key and its recovery copy requires re-entering integration credentials.
 
-Before adopting the design, review LAN HTTP opt-in, proxy and container DNS examples, session and retention defaults, operator recovery for a lost administrator account, and the scope of moderator diagnostics. Defer separate worker isolation until the deployment needs stronger protection against a compromised web process. See the [verification plan](security-verification.md).
+Operator recovery is local only. Stop the web service and take an encrypted snapshot. An offline administrative command with exclusive database access and the mounted master key verifies the store, selects an existing administrator and accepts a new password via hidden terminal input. Revoke sessions and invitations, audit recovery and leave outbound work paused until an administrator reviews it. Never re-enable bootstrap or offer a remote recovery endpoint.
+
+For example, trust only the ingress proxy address on a dedicated bridge. Permit the configured Lidarr DNS name and port on its own private network, never every host on that network. Fail closed on unapproved DNS answers. LAN HTTP requires a deployment flag, never a browser switch. A local test harness may use an isolated loopback fixture with disposable credentials. It is excluded from the shipped server.
+
+Use the Node crypto API for AES-256-GCM with fresh random 96-bit nonces, authenticated context and a dedicated versioned 32-byte key. Rotate by verifying all records under the new key before retiring the old key. For passwords start at Argon2id with 19 MiB, two iterations and parallelism one or stronger. Bound concurrent hashing to a NAS-safe memory budget.
+
+Defer separate worker isolation until the deployment needs stronger protection against a compromised web process. See the [verification plan](security-verification.md).
 
 ## References
 

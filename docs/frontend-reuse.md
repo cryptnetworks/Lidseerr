@@ -16,7 +16,7 @@ Review baseline is [Seerr v3.5.2 at 18a90b4](https://github.com/seerr-team/seerr
 
 ## Client boundary
 
-Prefer React, Vite and Tailwind with optional Headless UI and Heroicons where a port needs them. Keep routing and server state in the application layer. Evaluate dependencies individually before adoption. Preserve local design tokens and test dynamically constructed styles in a production build.
+Use React, Vite and Tailwind with Headless UI and Heroicons where a port needs them. Keep routing and server state in the application layer. Evaluate dependencies individually before adoption. Preserve local design tokens and test dynamically constructed styles in a production build.
 
 1. Shared UI receives typed data, accessible names and callbacks. Enforce an import allowlist for shared modules, including transitive imports. Reject network calls, browser credential storage and server dependencies.
 2. Screen components map local API responses into view models. The API client owns same-origin requests, CSRF handling and session expiry. Do not prefetch staff data for listeners.

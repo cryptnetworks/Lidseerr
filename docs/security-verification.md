@@ -1,6 +1,6 @@
 # Threat model and verification plan
 
-**Draft for M0.** These are planned checks, not passing results. Apply them to the [security architecture](security-architecture.md) and [UI reuse policy](frontend-reuse.md). Owners below are responsibilities, not assigned individuals.
+**v0.1 verification requirements.** These are planned checks, not passing results. Apply them to the [security architecture](security-architecture.md) and [UI reuse policy](frontend-reuse.md). Owners below are responsibilities, not assigned individuals.
 
 | Risk and boundary | Expected control and verification | Owner and GitHub issue |
 | --- | --- | --- |
