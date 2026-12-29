@@ -1,6 +1,6 @@
 # Lidseerr security architecture
 
-**Accepted v0.1 design.** These are implementation requirements. See the [current implementation](../README.md) for tested behavior. This document also describes planned controls. In particular, operator recovery, managed key rotation, retention and deployment hardening are not complete. The current bootstrap uses an operator-only file and the Lidarr key stays outside SQLite.
+**Proposed v0.1 security requirements.** Issue #3 requires a maintainer review before adoption. This document records the intended boundaries and current implementation choices. See the [current implementation](../README.md) for tested behavior. This document also describes planned controls. In particular, operator recovery, managed key rotation, retention and deployment hardening are not complete. The current bootstrap uses an operator-only file and service credentials stay outside SQLite.
 
 ## What we protect
 
@@ -13,17 +13,44 @@ flowchart LR
     A -->|Session and policy checks| S["Request service"]
     S -->|Transaction| D[("Local SQLite")]
     D -->|Leased jobs| W["Worker"]
-    S -->|Lookup| L["Lidarr adapter"]
-    W -->|Approved action or read| L
-    L -->|Fixed destination| U["Lidarr"]
-    W -->|Minimal event| N["Optional Discord webhook"]
+    S -->|Music search and album reads| L["Lidarr adapter"]
+    W -->|Future approved action or reconciliation| L
+    L -->|Fixed destination and Lidarr key| U["Lidarr"]
+    S -->|Selected shared music source| M["Server-side media clients"]
+    M -->|Separate credentials and read operations| C["Plex, Jellyfin or Navidrome"]
+    U -->|Selected covers and fanart| I["Validated artwork and bounded cache"]
+    C -->|Source-scoped thumbnails| I
+    I -->|Authenticated covers or opted-in Lidarr backdrops| A
+    A -->|Same-origin JSON, UI and images| P
+    P -->|HTTPS responses| B
+    O["Operator secret files"] --> L
+    O --> M
+    W -->|Future minimal notification| N["Optional staff Discord webhook"]
 ```
+
+The diagram includes planned request processing and notifications. The current worker performs local maintenance. Discover reads a shared music catalog. Import Assistance reads diagnostic evidence. No library connector performs acquisitions or manual imports.
 
 Run API, services and worker in one non-root container. These modules share a process and are not independent security boundaries. The operator controls deployment configuration, the proxy and a separate read-only key mount. Use local persistent storage for SQLite, a read-only application filesystem and bounded temporary space. No music, downloads, Docker socket or host configuration mounts. Only Lidarr handles media files.
 
 A compromised host or application process can misuse credentials available at runtime. Restrict network access to required destinations, isolate Lidarr from public ingress and document credential rotation after compromise. Treat the Lidarr key as privileged even if the UI only exposes limited actions.
 
-## Decisions
+## Decision records (#3)
+
+The [risk and acceptance matrix](security-verification.md) names the owner and required evidence for each boundary. The alternatives below describe tradeoffs, including features deferred beyond the first release.
+
+| Decision         | Proposed baseline                                                                                                                                                            | Alternative and consequence                                                                                                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1 Identity      | Local invitations, Argon2id, revocable opaque sessions and explicit first-run initialization                                                                                 | External sign-in adds provider availability, linking and recovery rules. A media library connection does not authenticate listeners.                                                   |
+| D2 Authorization | Server-owned role and object checks, separate auto-approval privilege, recent authentication for administrative changes                                                      | Per-provider user mapping could support private libraries. It requires identity linking and user-scoped caches. Share only collections intended for all members today.                 |
+| D3 Secrets       | One owner-only credential file per destination. Store only non-secret settings in SQLite. Rotate credentials at their source and replace the mounted file before restarting. | An encrypted database vault would support runtime edits but requires independent master-key custody, backup, key versioning and verified rotation. Defer it until those controls ship. |
+| D4 TLS           | One HTTPS origin through an operator-controlled reverse proxy, with the application reachable only privately                                                                 | In-process TLS requires a separate certificate automation path. Plain HTTP is restricted to local development and individually approved private upstream exceptions.                   |
+| D5 Egress        | Operator-defined literal private IPv4 destinations and fixed operations. Verify HTTPS by default. Allow 127.0.0.1 only for local integrations.                               | Arbitrary hostnames permit unintended destinations. Before adding DNS or IPv6 support, validate each resolved address and bind the connection to the approved address.                 |
+| D6 Artwork       | Authenticated Discover images by default. Login art defaults to a bundled scene. Public library artwork requires an operator selection.                                      | Unrestricted remote images disclose browser addresses and invite arbitrary fetches. Random public fanart intentionally discloses current and future artist imagery.                    |
+| D7 Recovery      | Local operator recovery, controlled backup restoration and reconciliation before resuming outbound work                                                                      | Remote reset and automatic replay add takeover and duplicate-submission risk. Keep both disabled.                                                                                      |
+
+**Review pending.** The maintainer must record the reviewed revision, reviewer, date, accepted decisions and exceptions on [#3](https://github.com/cryptnetworks/Lidseerr/issues/3). Resolve whether the shared catalog model and public-art opt-in fit the deployment, which outbound HTTP exceptions are permitted, who controls recovery material and whether the proposed retention periods satisfy operator policy. Vault adoption, per-provider identity mapping and DNS support require separate decisions. No release approval follows from implementation or passing tests.
+
+## Required controls
 
 ### Browser and identity
 
@@ -38,25 +65,29 @@ A compromised host or application process can misuse credentials available at ru
 
 Deny access unless both the action and the target object are authorized. Validate each request against a strict schema, reject unexpected fields, and serialize responses with role-specific allowlists. UI visibility never grants authority.
 
-| Actor | Permitted action | Boundary |
-| --- | --- | --- |
-| Anonymous | Bootstrap when uninitialized, redeem invite, sign in, minimal liveness | No library, user directory or configuration access |
-| Listener | Search, request, follow, read own history, withdraw own unshared pending request | Shared album state excludes requester identities, notes and download details |
-| Auto-approval capability | Approve the holder's own eligible submissions automatically | Explicit grant only, subject to quota, profile and duplicate rules |
-| Moderator | Review requests, decide and retry safe jobs, see sanitized match evidence | No keys, settings changes, arbitrary upstream calls or file overrides |
-| Administrator | Manage users, integrations and policies, review audit records | Require recent authentication for sensitive changes. Prevent last-admin removal. Saved credentials are write-only in the UI |
+| Actor                    | Permitted action                                                                 | Boundary                                                                                                                                               |
+| ------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Anonymous                | Bootstrap when uninitialized, redeem invite, sign in, minimal liveness           | Only the selected public login artwork and boolean probes are public in addition to sign-in and enrollment. No private catalog, directory or settings. |
+| Listener                 | Search, request, follow, read own history, withdraw own unshared pending request | Shared album state excludes requester identities, notes and download details                                                                           |
+| Auto-approval capability | Approve the holder's own eligible submissions automatically                      | Explicit grant only, subject to quota, profile and duplicate rules                                                                                     |
+| Moderator                | Review requests, decide and retry safe jobs, see sanitized match evidence        | No keys, settings changes, arbitrary upstream calls or file overrides                                                                                  |
+| Administrator            | Manage users, integrations and policies, review audit records                    | Require recent authentication for sensitive changes. Prevent last-admin removal. Saved credentials are write-only in the UI                            |
 
 Accept a release group ID as the request target. Resolve the artist, profile, root folder and current eligibility on the server. Never bind client-supplied owner, approval state, paths, command names or upstream URLs into a job. Commit quota checks, deduplication, audit event and work together. On execution, reload decision, account eligibility, target and integration revision. Pause stale work for review if the destination or authority changed.
 
 ### Outbound connections and secrets
 
-A blanket private-address ban would prevent common home installations. Instead, the operator permits a specific Lidarr destination including scheme, host, port and optional base path. The setup wizard tests only this destination. Changing it requires operator approval in deployment configuration and a fresh credential. Do not send an existing key to a new host.
+The operator permits a specific destination for each provider including scheme, host, port and optional base path. Connection tests use only the configured destination. Changing it requires operator approval in deployment configuration and a fresh credential. Do not send an existing key to a new host.
 
-- Apply the same destination checks during setup, health checks and background work. Build fixed routes with encoded parameters. Reject userinfo, redirects, unexpected ports and unapproved paths. Validate all resolved IPv4 and IPv6 addresses against operator-approved addresses or networks and connect to a validated address while preserving hostname verification. Reject loopback, unspecified, link-local and metadata destinations. Bound connection time, response time, bytes and concurrency.
-- Prefer verified HTTPS, including a private CA when needed. A private HTTP Lidarr endpoint requires explicit operator opt-in on an isolated network and exposes the API key to observers there. Never disable certificate validation.
-- Use separate clients for Lidarr, optional Discord delivery and artwork. Discord accepts only approved HTTPS webhook destinations. Never forward Lidarr headers. Prefer Lidarr-hosted cover routes by ID. Reject arbitrary image URLs, oversized payloads and active content. Use a placeholder on failure.
-- Store integration secrets using a maintained authenticated-encryption library with independent nonces, key version and integration identity bound to the encrypted record. Keep the master key separate from SQLite. If unavailable, stop affected work and report a sanitized configuration error. Never regenerate the key silently.
-- Log event IDs, internal actor and target IDs, outcomes and reason codes. Omit request bodies, raw upstream responses, filesystem paths, search terms, tokens and webhook URLs. Restrict audit access to administrators. Default retention is 30 days for operational logs and 90 days for audit events. Keep request history until account deletion, then remove follows and anonymize retained requests. Expire unredeemed invitations after 24 hours. Require authentication within the last five minutes for sensitive changes.
+- Apply the same destination checks during setup, health checks and background work. Build fixed routes with encoded parameters. Reject userinfo, redirects, unexpected ports and unapproved paths. Accept only literal RFC 1918 IPv4 addresses or explicit local 127.0.0.1. Reject unspecified, link-local, public and metadata destinations. Bound connection time, response time, bytes and concurrency.
+- Prefer verified HTTPS, including a private CA when needed. Private LAN HTTP requires a separate explicit operator opt-in per destination. Observers on that network can read the credential and metadata. Never disable certificate validation.
+- Use separate credentials for each provider, with read-only music access wherever available. Plex uses a music section and its token header. Jellyfin uses a music library ID and its own token header. Navidrome uses a dedicated API key in the OpenSubsonic form body. Disable request body logging and redact upstream query strings and headers at proxies. No credential belongs in a browser, redirect or a different service's request. Later Discord delivery requires a separate client and approved HTTPS webhook destinations.
+- Treat all source metadata as hostile. Display text only. Resolve Discover art from server-registered IDs and validated provider paths, accept bounded raster images and show placeholders on failure. Public login images are a separate, opt-in Lidarr cache. Fixed IDs publish those images. Random mode draws from every artist with fanart, including future additions. Never enable either mode implicitly. Anonymous visitors cannot select arbitrary upstream IDs.
+- Search and cover caches are shared only within the common catalog audience. Bound cache size and upstream concurrency. Keep staff views, histories, secrets and identities out of shared caches. Check permission again after upstream waits. If user-specific access is needed, isolate caches and revalidate membership before enabling that mode.
+- If a future vault is enabled, store integration secrets using a maintained authenticated-encryption library with independent nonces, key version and integration identity bound to the encrypted record. Keep the master key separate from SQLite. If unavailable, stop affected work and report a sanitized configuration error. Never regenerate the key silently.
+- Log event IDs, internal actor and target IDs, outcomes and reason codes. Omit request bodies, raw upstream responses, filesystem paths, search terms, tokens and webhook URLs. Restrict audit access to administrators. Proposed retention is 30 days for operational logs and 90 days for audit events. Keep request history until account deletion, then remove follows and anonymize retained requests. Expire unredeemed invitations after 24 hours. Require authentication within the last five minutes for sensitive changes.
+
+The current housekeeping job prunes expired sessions and user invitations. It preserves the first-run record for local renewal. Audit history currently includes usernames. Automatic audit retention and anonymization are pending. Treat backups and audit rows as personal data.
 
 ## Album matching holds
 
@@ -66,17 +97,17 @@ This is the first safety-sensitive integration case to prove in [#9](https://git
 2. Read queue evidence and, only where supported, read-only manual import diagnostics scoped to the known download. Never accept a path from a listener. If correlation is ambiguous, report unknown and suspend speculative writes.
 3. Distinguish matching rejection, permission or path failure, transient processing and incomplete evidence. Persist a normalized reason and optional counts. Discard raw paths, tags and errors. A matching hold blocks automatic searches and submission retries.
 4. Show listeners **Import under review**. Give staff a sanitized reason, confirmed counts and a credential-free link to the configured Lidarr UI when available. After a configurable grace period, deduplicate staff notifications by hold episode across restarts.
-5. Staff resolve the match in Lidarr. Lidseerr does not call manual import writes, force a release switch, delete queue items or replace tracks. Reconcile after intervention. Clear a resolved hold and mark imported only with full file coverage for the selected release. Disappearance from the queue alone proves nothing.
+5. An administrator resolves the match in Lidarr. Lidseerr does not call manual import writes, force a release switch, delete queue items or replace tracks. Reconcile after intervention. Clear a resolved hold and mark imported only with full file coverage for the selected release. Disappearance from the queue alone proves nothing.
 
 ## Recovery and open risks
 
-Use consistent SQLite snapshots and encrypted backups with separate key custody. On restore, invalidate sessions and outstanding invitations, pause outbound jobs, reconcile existing Lidarr state, then explicitly resume. Never replay an uncertain submission after a timeout or restore. Losing both the key and its recovery copy requires re-entering integration credentials.
+Use consistent SQLite snapshots and encrypted backups with separate key custody. For current file-based deployments, restore the matching credential files from independent protected storage or issue replacements before reconnecting. Missing or invalid credential files must stop the configured connection. No encryption key is generated by the current file-based design. On restore, invalidate sessions and outstanding invitations, pause outbound jobs, reconcile existing Lidarr state, then explicitly resume. Never replay an uncertain submission after a timeout or restore. Losing both the key and its recovery copy requires re-entering integration credentials.
 
-Operator recovery is local only. Stop the web service and take an encrypted snapshot. An offline administrative command with exclusive database access and the mounted master key verifies the store, selects an existing administrator and accepts a new password via hidden terminal input. Revoke sessions and invitations, audit recovery and leave outbound work paused until an administrator reviews it. Never re-enable bootstrap or offer a remote recovery endpoint.
+The proposed operator recovery command is pending implementation. Recovery must be local only. Stop the web service and take an encrypted snapshot. An offline administrative command with exclusive database access and any required vault key verifies the store, selects an existing administrator and accepts a new password via hidden terminal input. Revoke sessions and invitations, audit recovery and leave outbound work paused until an administrator reviews it. Never re-enable bootstrap or offer a remote recovery endpoint.
 
-For example, trust only the ingress proxy address on a dedicated bridge. Permit the configured Lidarr DNS name and port on its own private network, never every host on that network. Fail closed on unapproved DNS answers. LAN HTTP requires a deployment flag, never a browser switch. A local test harness may use an isolated loopback fixture with disposable credentials. It is excluded from the shipped server.
+For example, trust only the ingress proxy address on a dedicated bridge. Permit each configured private address and port individually on its own network. LAN HTTP requires a deployment flag, never a browser switch. A local test harness may use an isolated loopback fixture with disposable credentials. It is excluded from the shipped server.
 
-Use the Node crypto API for AES-256-GCM with fresh random 96-bit nonces, authenticated context and a dedicated versioned 32-byte key. Rotate by verifying all records under the new key before retiring the old key. For passwords start at Argon2id with 19 MiB, two iterations and parallelism one or stronger. Bound concurrent hashing to a NAS-safe memory budget.
+For a future encrypted vault, use the Node crypto API for AES-256-GCM with fresh random 96-bit nonces, authenticated context and a dedicated versioned 32-byte key. Rotate by verifying all records under the new key before retiring the old key. For passwords start at Argon2id with 19 MiB, two iterations and parallelism one or stronger. Bound concurrent hashing to a NAS-safe memory budget.
 
 Defer separate worker isolation until the deployment needs stronger protection against a compromised web process. See the [verification plan](security-verification.md).
 

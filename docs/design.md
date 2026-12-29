@@ -1,9 +1,19 @@
 # Lidseerr product and architecture
 
-Status | Accepted v0.1 design, implementation in progress
---- | ---
-Primary user | A listener with access to a shared music library
-First end-to-end goal | Request one album and verify its import without changing other albums
+| Status                | v0.1 scope and design, implementation in progress. Security decisions await maintainer review in #3. |
+| --------------------- | ---------------------------------------------------------------------------------------------------- |
+| Primary user          | A listener with access to a shared music library                                                     |
+| First end-to-end goal | Request one album and verify its import without changing other albums                                |
+
+## One album from invitation to import (#1)
+
+This is the release target. See the [implementation guide](../README.md) for features available today. Discover and Import Assistance can run independently before request submission ships.
+
+1. The administrator claims the local installation, verifies the Lidarr destination, sets the allowed profiles and rolling quota, and issues an individual, expiring invitation. A listener redeems it once, chooses local credentials and signs in.
+2. The listener browses Discover or searches, distinguishes same-name artists and selects an album or eligible EP. The server resolves its release group and checks coverage and existing requests. Only a new eligible submission consumes quota.
+3. The moderator checks the album, requester, eligibility and latest observation. Approval queues scoped work. Decline ends the request with a listener-safe reason. A stale decision or changed configuration requires a fresh review. Explicit auto-approval still performs the same eligibility checks.
+4. The worker checks the target again before a change, then reconciles the result. When an edition mismatch stalls import, listeners see **Import under review**. Only staff see the diagnostic. The administrator fixes it in Lidarr and rechecks it in Lidseerr.
+5. Only verified, complete file coverage finishes the request. Notify the requester and followers individually. Neither another listener's identity nor the download path belongs in a public status.
 
 ## Listener experience
 
@@ -11,13 +21,13 @@ A listener searches for an artist, opens their discography and selects an album.
 
 Offer one primary action based on the latest known state.
 
-| Situation | Action |
-| --- | --- |
-| Missing, no active request | Request album |
-| Missing tracks | Request completion or follow an existing request |
-| Someone already requested it | Follow progress without consuming quota |
-| Already imported | Show **In Lidarr** and hide the request button |
-| Library check failed | Show last check time and retry |
+| Situation                    | Action                                           |
+| ---------------------------- | ------------------------------------------------ |
+| Missing, no active request   | Request album                                    |
+| Missing tracks               | Request completion or follow an existing request |
+| Someone already requested it | Follow progress without consuming quota          |
+| Already imported             | Show **In Lidarr** and hide the request button   |
+| Library check failed         | Show last check time and retry                   |
 
 **My requests** shows requests and follows, a timestamped history, and any public decision reason. A listener may withdraw a pending request with no other followers or unfollow a shared one. Withdrawal never removes music or reverses a Lidarr operation. Keep other listeners' identities private. All core screens should work on a phone with keyboard and screen reader support.
 
@@ -43,13 +53,19 @@ The [integrated dashboard](import-assistance.md) uses the main application’s a
 
 Keep moderation, processing and library evidence separate. A search may finish without finding anything. A manual import may satisfy a request without any search.
 
-| Dimension | Values and evidence |
-| --- | --- |
-| Decision | Pending, approved, declined or withdrawn. Only approval permits automated changes. |
-| Processing | Queued, submitted, waiting for files, needs attention or finished. Show downloading only with matching active queue evidence. |
-| Library | Unknown, missing, partial or imported. A complete import requires a known nonempty track list for the selected release and a file for every expected track. Ambiguous release mappings stay unknown. |
+| Dimension  | Values and evidence                                                                                                                                                                                  |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Decision   | Pending, approved, declined or withdrawn. Only approval permits automated changes.                                                                                                                   |
+| Processing | Queued, submitted, waiting for files, needs attention or finished. Show downloading only with matching active queue evidence.                                                                        |
+| Library    | Unknown, missing, partial or imported. A complete import requires a known nonempty track list for the selected release and a file for every expected track. Ambiguous release mappings stay unknown. |
 
-Show the last successful observation time. Preserve the original completion event if files later disappear, update the library badge and allow a fresh request. Never silently reacquire removed music. Reserve **Available to play** for a future check against the listener's media server.
+Show the last successful observation time. Preserve the original completion event if files later disappear, update the library badge and allow a fresh request. Never silently reacquire removed music. A provider catalog entry alone cannot establish **Available to play**. Playback access can vary by account.
+
+### Discovery sources
+
+The operator may connect Plex, Jellyfin and Navidrome independently of Lidarr. Each source exposes a shared music catalog to all authenticated Lidseerr members. Limit credentials to music intended for that entire audience. A source connection provides browse, search and artwork. It confers no Lidseerr identity and authorizes no changes to a library. Discover uses the selected source's local artist and album IDs. Re-resolve a release group through Lidarr before permitting a future request. Never infer that two items match from their titles or local numeric IDs.
+
+Lidarr remains the authority for monitoring and import evidence. Its Discover search currently covers known artists and their latest and upcoming records. Opening an artist retrieves their albums. A missing result in these bounded lists does not establish an absent album.
 
 ## Architecture and stack
 
@@ -57,36 +73,44 @@ The [selective Seerr reuse decision](frontend-reuse.md) covers presentation only
 
 Run one application process serving the compiled web client, REST API and background worker. A single container and one persistent local volume should be enough alongside an existing Lidarr instance.
 
-| Layer | Selected technology | Reason |
-| --- | --- | --- |
-| Client | React 19, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS, Headless UI, Heroicons, React Intl | Static assets, responsive screens and cached status queries |
-| Server | Node.js 24 LTS, strict TypeScript, Fastify, JSON Schema and OpenAPI | One language across the app, validated boundaries and a documented REST API |
-| Storage | Node SQLite in WAL mode and versioned SQL migrations | Transactional writes, no separate database service for a single replica |
-| Background work | SQLite jobs with leases, bounded retries and backoff | Work survives restarts without Redis |
-| Tooling | pnpm workspace, Vitest, Playwright, GitHub Actions | Shared lockfile, integration tests and browser coverage |
-| Distribution | Non-root Docker image for amd64 and arm64, Compose example | Straightforward installation on home servers and NAS hosts |
+| Layer           | Selected technology                                                                       | Reason                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Client          | React 19, TypeScript, Vite, local CSS, Heroicons and Inter                                | Static assets and responsive screens with same-origin requests                                    |
+| Server          | Node.js 24, strict TypeScript, Fastify                                                    | Shared types, explicit route validators and response mapping. OpenAPI generation remains planned. |
+| Storage         | Node SQLite in WAL mode and versioned SQL migrations                                      | Transactional writes, no separate database service for a single replica                           |
+| Background work | SQLite jobs with leases, bounded retries and backoff                                      | Work survives restarts without Redis                                                              |
+| Tooling         | pnpm, Node test runner, GitHub Actions                                                    | Locked dependencies, isolated integration tests and smoke checks                                  |
+| Distribution    | Release target of a non-root Linux Docker image for amd64 and arm64 and a Compose example | Straightforward installation on home servers and NAS hosts                                        |
 
-Use pnpm with a committed lockfile, ESLint and Prettier. Validate the built-in Node SQLite and Argon2id APIs on linux/amd64 and linux/arm64 before release. Use Node’s built-in test runner for dependency-free integration probes. The full application uses Vitest and Playwright.
+### Stack decision and review triggers (#4)
 
-The cost of this choice is a single writable instance on local storage. Revisit PostgreSQL when concurrent writers or multiple replicas become a real requirement.
+- A single TypeScript process permits shared contracts, one deployment and transactions spanning policy, request and job state. Splitting the API and worker into services could isolate failures and credentials, at the cost of a second runtime, transport and operational dependencies. Bound upstream reads and concurrent hashing. Measure event-loop delays during large catalog refreshes because synchronous SQLite and JSON parsing share the API thread.
+- SQLite WAL on local storage allows concurrent reads and one writer. Keep writes short and network calls outside transactions. PostgreSQL would support multiple writers and replicas but requires another service and its own backups. Revisit it if the target deployment needs multiple writable replicas, lacks local storage, or misses the [concurrency budget](security-verification.md) after query and transaction tuning.
+- SQLite jobs avoid a separate broker and allow enqueue and state changes to commit together. A separate broker or worker becomes useful if long operations repeatedly exceed leases or CPU-heavy checks delay interactive requests. Recovery requires a consistent database snapshot plus separate credentials. Reconcile ambiguous external effects before resuming work. See [storage and worker operations](storage.md).
+- Budget for a small NAS with two CPU cores and 1 GiB allocated to Lidseerr. Four concurrent password operations at 19 MiB each require about 76 MiB of working memory before runtime overhead. A 64 MB catalog limit does not bound decoded object memory. Profile both CPU architectures before claiming support.
+- Reuse selected Seerr presentation conventions under its MIT notice. A full fork would also inherit unrelated domain and authorization code. Shared controls accept typed props and callbacks. Their runtime imports are restricted to React and the approved Heroicons outline or solid packages. Keep API calls and credentials out of shared controls. Record the pinned source, adaptations, dependency licenses and distributed notices per [#39](frontend-reuse.md).
 
 ### Boundaries and data
 
-- The browser calls same-origin /api/v1 endpoints for sessions, search, albums, requests, moderation and settings. Generate client types from the API contract. Keep Lidarr credentials on the server.
+- The browser calls same-origin `/api/v1` endpoints. Sessions, Discover and import diagnostics are available. Request, moderation and settings contracts are release targets. Use [shared TypeScript contracts](../shared/contracts.mts) and validate inputs again in Fastify. Keep provider credentials on the server. Future generated types must preserve these role-specific projections.
+- `GET /api/v1/libraries` returns configured source names after authentication. `POST /api/v1/discover` accepts source, query and artist strings. Return typed shelves of artists and albums with the source and any search limitation. Use a clean empty result for zero matches, a validation error for invalid selections, a busy response for throttling and an unavailable response for upstream failure. `GET /api/v1/art/:key` resolves registered source IDs server-side. The administrator-only connection test returns whether music was found.
+- `GET /api/v1/holds` returns sanitized staff cards. Administrators can scan or recheck through `POST /api/v1/holds/:action`. A failed check preserves the last observation. `GET /ready` exposes worker readiness. `GET /api/v1/jobs` exposes aggregate counts to administrators.
 - The request service owns permissions, quota, decisions and events. In one write transaction, enforce quota, insert a request or follow, append the event and enqueue any approved work. A partial unique index permits one active request per release group. A unique follower pair prevents duplicate subscriptions.
 - Store users, sessions, invites, integration settings, album snapshots, requests, followers, events and jobs. Persist stable external IDs separately from Lidarr's local numeric IDs. Keep a display snapshot so history survives metadata outages.
-- Only the Lidarr adapter knows upstream payloads. Use Lidarr lookup first with a short cache and bounded concurrency. Do not require a separate music service account. Keep provider lookup failure distinct from zero results.
+- Each library adapter maps its own payloads. Use Lidarr lookup for request eligibility with a short cache and bounded concurrency. Do not require a separate music service account. Keep provider lookup failure distinct from zero results.
 - A worker leases each job, performs network calls outside database transactions, and persists outcomes. Use separate job keys for submission, reconciliation and notifications. Poll active requests more frequently than library refreshes. Expose worker health, backlog and last sync to administrators.
 
-### Lidarr contract to verify
+### Lidarr contract and release gates
 
-The [API documentation](https://lidarr.audio/docs/api/) and [upstream OpenAPI specification](https://github.com/Lidarr/Lidarr/blob/develop/src/Lidarr.Api.V1/openapi.json) identify candidate endpoints. Pin a tested release and record sanitized fixtures before declaring compatibility. The development schema alone cannot establish runtime behavior.
+The [API documentation](https://lidarr.audio/docs/api/) and [upstream OpenAPI specification](https://github.com/Lidarr/Lidarr/blob/develop/src/Lidarr.Api.V1/openapi.json) identify candidate endpoints. Pin a tested release and record sanitized fixtures before declaring compatibility. The development schema alone cannot establish runtime behavior. See the [pinned compatibility decision](lidarr-compatibility.md) for tested paths and limitations. Production submissions remain disabled.
 
 1. Resolve artist and album through artist/lookup and album/lookup. Verify that the external album identifier maps to a release group and round-trips on the tested version.
 2. On approval, re-read the library and configured profiles. Finish immediately if already complete. For an existing artist preserve path, profiles, tags and unrelated monitoring. For a new artist verify that adding the album leaves other albums unmonitored. Stop for review if the operation would broaden scope.
-3. Use album creation or targeted monitoring as appropriate and issue one album-scoped search through command if needed. Verify whether creation already initiates a search. Never fall back to an artist-wide search.
+3. Follow the tested single-album paths for an existing artist with that album or a new artist. An absent album on an existing artist requires review. Re-read the resulting monitoring state before issuing one scoped search if still needed. Check whether creation already initiated a search. Never fall back to an artist-wide search.
 4. Reconcile using album, track, trackfile, queue and command evidence. Retry transient reads with backoff. After an ambiguous write timeout, check upstream state before retrying. If search acceptance cannot be established, require review. Do not promise exactly-once external calls.
 5. Keep unmatched searches in waiting status with a visible last check. Flag invalid credentials, incompatible profiles or persistent sync failures for staff. Never infer import from command success or queue disappearance.
+
+Revisit the adapter and block the affected automation if the pinned proof cannot round-trip release-group identity, preserve unrelated monitoring, distinguish a partial edition or establish file coverage. If adding an album implicitly searches, suppress any second search. If safe scope cannot be established, retain a read-only workflow with administrator handoff. A new Lidarr API version or metadata behavior requires re-running the proof before extending support.
 
 ## Security and operations
 
@@ -94,7 +118,7 @@ See the [security architecture](security-architecture.md) and [threat model and 
 
 Use Argon2id for passwords, expiring single-use hashed invitations, revocable server sessions and HttpOnly SameSite cookies with Secure under HTTPS. Require HTTPS for remote access. Validate origin and CSRF tokens on writes. Rate-limit login, lookup and request creation. Enforce role and object access on every route.
 
-Allow private LAN Lidarr hosts through explicit administrator configuration. Restrict upstream requests to configured destinations and fixed paths, disable redirects, enforce timeouts and response size limits, and never forward credentials to artwork hosts. Encrypt stored integration secrets with an established authenticated encryption library and a separate mounted key. Redact credentials, cookies and webhook URLs from logs. Protect backups and retain the key separately.
+Allow private LAN Lidarr hosts through explicit administrator configuration. Restrict upstream requests to configured destinations and fixed paths, disable redirects, enforce timeouts and response size limits, and never forward credentials to artwork hosts. Mount owner-only credentials separately from SQLite. Any future database-backed secret vault requires authenticated encryption and a separate mounted key. Redact credentials, cookies and webhook URLs from logs. Protect backups and retain the key separately.
 
 Ship a SQLite-aware backup and restore procedure, test migrations against a restored copy, and document rollback using the previous image and pre-upgrade backup. Run formatting, lint, type checks, tests, build, secret detection, CodeQL and dependency checks on pull requests. Scan release images, generate an SBOM, sign images and publish provenance. Verify both architectures before claiming support.
 
@@ -105,4 +129,4 @@ The security architecture applies to all milestones. Keep disposable integration
 1. **Lidarr compatibility test.** Use an isolated disposable instance and test library. Compare before and after state for new and existing artists, excluded EPs, partial albums and already imported albums. Confirm no unrelated changes and no broad searches. Record the version and remaining limitations.
 2. **One complete request.** Build setup, login, search, album detail, approval, submission and status. Demonstrate a real import in the isolated library. Test a search with no result and a manual import. Neither a mock response nor a successful command proves import.
 3. **Shared household beta.** Add invitations, quotas, following, moderation history, notifications and recovery. Test simultaneous submissions, forbidden access, restart after upstream acceptance, stale data, webhook outage and backup restoration. Verify the mobile flow from invite to completion.
-4. **Later releases.** Prioritize Plex and Jellyfin login and library checks, Navidrome playback links, OIDC, discovery feeds and artist subscriptions based on user demand. Keep playback, indexer configuration and download management outside Lidseerr.
+4. **Later releases.** Defer external login including Plex, Jellyfin and OIDC, playback and playback links, per-user library entitlements, artist subscriptions, bulk actions and external recommendation feeds. Keep indexer configuration and download management outside Lidseerr.
