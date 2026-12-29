@@ -1,6 +1,6 @@
 // Exercise both CLI entry points. Never inherit a developer's integrations or data directory.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -28,6 +28,18 @@ async function check(path: string) {
 try {
   execFileSync(process.execPath, ['server/database.mts'], { env });
   assert.equal(existsSync(join(data, 'setup-code')), false);
+  for (const [bind, expected] of [
+    ['::', 'LIDSEERR_BIND must be'],
+    ['0.0.0.0', 'Create the first administrator locally'],
+  ]) {
+    const attempt = spawnSync(process.execPath, ['server/server.mts'], {
+      env: { ...env, LIDSEERR_BIND: bind },
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    assert.equal(attempt.status, 1);
+    assert(attempt.stderr.includes(expected));
+  }
   const app = spawn(process.execPath, ['server/server.mts'], {
     env,
     stdio: ['ignore', 'ignore', 'inherit'],

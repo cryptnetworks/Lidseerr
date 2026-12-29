@@ -1,0 +1,28 @@
+services:
+  lidseerr:
+    image: '${LIDSEERR_IMAGE:-ghcr.io/cryptnetworks/lidseerr:v0.1.0}'
+    user: '65532:65532'
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=65532,gid=65532
+    volumes:
+      - data:/data
+    ports:
+      - '127.0.0.1:5056:5056'
+    environment:
+      LIDSEERR_BIND: '0.0.0.0'
+      PUBLIC_ORIGIN: '${PUBLIC_ORIGIN:-http://127.0.0.1:5056}'
+      # Optional opt-ins for an existing UI-managed Lidarr connection.
+      LIDARR_URL: '${LIDARR_URL:-}'
+      PUBLIC_BACKDROPS: '${PUBLIC_BACKDROPS:-}'
+      LIDARR_SUBMISSION_URL: '${LIDARR_SUBMISSION_URL:-}'
+    restart: unless-stopped
+
+volumes:
+  data:

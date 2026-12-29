@@ -80,6 +80,53 @@ async function verify(password: string, stored?: string) {
     throw new ApiError(401, 'Incorrect username or password.');
 }
 
+export function validateUsername(username: string) {
+  if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(username))
+    throw new ApiError(
+      400,
+      'Use 3–40 letters, digits, dots, dashes or underscores.',
+    );
+}
+
+function addAccount(
+  db: DatabaseSync,
+  username: string,
+  stored: string,
+  role: 'listener' | 'admin',
+) {
+  if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username))
+    throw new ApiError(409, 'Username already taken.');
+  const result = db
+    .prepare('INSERT INTO users(username,password,role) VALUES(?,?,?)')
+    .run(username, stored, role);
+  db.prepare("INSERT INTO events VALUES(?,?,?,'join','success')").run(
+    String(result.lastInsertRowid),
+    Date.now(),
+    username,
+  );
+  return Number(result.lastInsertRowid);
+}
+
+// Both first-account entry points make the same atomic claim. Only the
+// browser route issues a session, inside its enclosing transaction.
+export function claimAdministrator(
+  db: DatabaseSync,
+  username: string,
+  stored: string,
+) {
+  if (!db.isTransaction)
+    throw Error('A first-account transaction is required.');
+  const claimed = db
+    .prepare(
+      `UPDATE settings SET adminPending=0 WHERE id=1 AND adminPending=1
+          AND NOT EXISTS (SELECT 1 FROM users)`,
+    )
+    .run();
+  if (!claimed.changes)
+    throw new ApiError(400, 'Setup is already complete. Reload to sign in.');
+  return addAccount(db, username, stored, 'admin');
+}
+
 export function accounts(
   app: FastifyInstance,
   db: DatabaseSync,
@@ -205,11 +252,7 @@ export function accounts(
       'password',
       ...(firstAdmin ? [] : ['code']),
     );
-    if (!/^[a-zA-Z0-9_.-]{3,40}$/.test(username))
-      throw new ApiError(
-        400,
-        'Use 3–40 letters, digits, dots, dashes or underscores.',
-      );
+    validateUsername(username);
     validate(password);
     const hash = firstAdmin ? null : digest(code.trim());
     const invalid = () => new ApiError(400, 'Invalid or expired code.');
@@ -224,19 +267,9 @@ export function accounts(
       throw invalid();
     const stored = await derive(password);
     return transaction(db, () => {
-      if (firstAdmin) {
-        const claimed = db
-          .prepare(
-            `UPDATE settings SET adminPending=0 WHERE id=1 AND adminPending=1
-          AND NOT EXISTS (SELECT 1 FROM users)`,
-          )
-          .run();
-        if (!claimed.changes)
-          throw new ApiError(
-            400,
-            'Setup is already complete. Reload to sign in.',
-          );
-      } else if (
+      if (firstAdmin)
+        return start(req, reply, claimAdministrator(db, username, stored));
+      if (
         !db
           .prepare(
             'DELETE FROM invitations WHERE issuer IS NOT NULL AND hash=? AND expires>?',
@@ -244,13 +277,7 @@ export function accounts(
           .run(hash, Date.now()).changes
       )
         throw invalid();
-      if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username))
-        throw new ApiError(409, 'Username already taken.');
-      const result = db
-        .prepare('INSERT INTO users(username,password,role) VALUES(?,?,?)')
-        .run(username, stored, firstAdmin ? 'admin' : 'listener');
-      event(username, 'join', String(result.lastInsertRowid));
-      return start(req, reply, Number(result.lastInsertRowid));
+      return start(req, reply, addAccount(db, username, stored, 'listener'));
     });
   });
   app.post('/api/v1/login', authLimit, async (req, reply) => {

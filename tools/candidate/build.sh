@@ -17,6 +17,7 @@ export BUILDX_GIT_INFO=true
 out="$RUNNER_TEMP/candidate"
 docker buildx build --platform "linux/$ARCH" --tag lidseerr:smoke \
   --label "org.opencontainers.image.revision=$REVISION" \
+  --label "org.opencontainers.image.version=$(node -p 'require("./package.json").version')" \
   --attest type=provenance,mode=max \
   --attest type=sbom,generator=docker/buildkit-syft-scanner@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430 \
   --output "type=oci,dest=$out/candidate.tar,compression=gzip" .

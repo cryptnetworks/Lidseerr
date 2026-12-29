@@ -29,7 +29,7 @@ import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import { readFileSync } from 'node:fs';
-import { openDatabase, dataDir } from './database.mts';
+import { openDatabase, dataDir, firstAdminPending } from './database.mts';
 import { accounts, ApiError, body } from './auth.mts';
 import { DatabaseSync } from 'node:sqlite';
 import { privateDestination, bytes } from './remote.mts';
@@ -397,8 +397,16 @@ if (import.meta.main) {
   const env = process.env;
   const port = Number(env.PORT ?? 5056);
   const origin = env.PUBLIC_ORIGIN ?? 'http://127.0.0.1:' + port;
+  const host = env.LIDSEERR_BIND ?? '127.0.0.1';
+  if (host !== '127.0.0.1' && host !== '0.0.0.0')
+    throw Error('LIDSEERR_BIND must be 127.0.0.1 or 0.0.0.0.');
   const release = acquireLock();
   const db = openDatabase();
+  // A bridge or a port forward must never expose the first account claim.
+  if (host !== '127.0.0.1' && firstAdminPending(db))
+    throw Error(
+      'Create the first administrator locally before enabling container access.',
+    );
   const { integration, candidates, rotations, settings } = runtimeIntegrations(
     db,
     env,
@@ -422,6 +430,6 @@ if (import.meta.main) {
     db.close();
     release();
   });
-  await app.listen({ host: '127.0.0.1', port });
+  await app.listen({ host, port });
   console.log('Lidseerr listening at', origin);
 }

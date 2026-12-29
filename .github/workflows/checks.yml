@@ -59,3 +59,93 @@ jobs:
           languages: javascript-typescript, python
           build-mode: none
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'cryptnetworks/Lidseerr'
+    needs: [app, secrets, codeql]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.registry.outputs.digest }}
+      amd64: ${{ steps.registry.outputs.amd64 }}
+      arm64: ${{ steps.registry.outputs.arm64 }}
+    env:
+      REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Require successful same-repository beta for the exact tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$REVISION&event=pull_request&status=success" \
+            --jq '.workflow_runs | map(select(.path==".github/workflows/beta.yml" and .head_repository.full_name=="cryptnetworks/Lidseerr")) | first')
+          test "$(jq -r '.head_sha' <<< "$run")" = "$REVISION"
+          pr=$(jq -er '.pull_requests[0].number' <<< "$run")
+          id=$(jq -er '.id' <<< "$run")
+          [[ "$pr" =~ ^[0-9]+$ && "$id" =~ ^[0-9]+$ ]]
+          gh run download "$id" --repo "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/input" -p "*-$REVISION-*" -p "preview-$REVISION"
+          echo "PR_NUMBER=$pr" >> "$GITHUB_ENV"
+      - name: Revalidate candidate signatures, evidence and combined index
+        run: |
+          bash tools/candidate/stage.sh
+          cmp "$RUNNER_TEMP/input/preview-$REVISION/index.json" "$RUNNER_TEMP/release/assets/index.json"
+      - id: registry
+        name: Publish and sign the tested multi-platform image and checksums
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: bash tools/candidate/publish.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && steps.registry.outcome != 'skipped' }}
+        with:
+          name: release-${{ github.sha }}
+          path: ${{ runner.temp }}/release/assets
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  public-pull:
+    needs: publish
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+      - name: Require an anonymous native pull, matching config and working install
+        env:
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          CONFIG: ${{ needs.publish.outputs[matrix.arch] }}
+          ARCH: ${{ matrix.arch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$(mktemp -d)"
+          name=ghcr.io/cryptnetworks/lidseerr
+          # A newly created GHCR package may need its first visibility change.
+          for attempt in {1..30}; do
+            if docker pull "$name:$GITHUB_REF_NAME"; then break; fi
+            sleep 15
+          done
+          docker image inspect --format '{{json .RepoDigests}}' "$name:$GITHUB_REF_NAME" | jq -e --arg ref "$name@$DIGEST" 'index($ref)!=null'
+          test "$(docker image inspect --format '{{.Id}}' "$name@$DIGEST")" = "$CONFIG"
+          node tools/image-smoke.mts "$name@$DIGEST" "linux/$ARCH"
+          bash tools/candidate/compose.sh "$name@$DIGEST"

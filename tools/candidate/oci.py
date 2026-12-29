@@ -13,7 +13,7 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def derive(archive, arch, revision, output):
+def derive(archive, arch, revision, output, *, blobs=None, tag="lidseerr:smoke"):
     require(arch in ("amd64", "arm64") and re.fullmatch(r"[a-f0-9]{40}", revision),
             "Invalid target")
     with tarfile.open(archive, "r:") as source:
@@ -28,6 +28,8 @@ def derive(archive, arch, revision, output):
             value = read("blobs/sha256/" + digest[7:], 512 * 1024**2)
             require(len(value) == descriptor["size"] and
                     hashlib.sha256(value).hexdigest() == digest[7:], "Corrupt OCI blob")
+            if blobs is not None:
+                (blobs / digest[7:]).write_bytes(value)
             return value
 
         index = read("index.json", 1024 * 1024)
@@ -87,7 +89,7 @@ def derive(archive, arch, revision, output):
                 add(name, blob(layer))
                 layers.append(name)
             add("manifest.json", json.dumps([dict(Config="config.json",
-                RepoTags=["lidseerr:smoke"], Layers=layers)]).encode())
+                RepoTags=[tag], Layers=layers)]).encode())
         print("Verified", revision, arch, image["digest"])
 
 
