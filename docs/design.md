@@ -7,7 +7,7 @@
 
 ## One album from invitation to import (#1)
 
-This is the release target. [Requests and moderation](requests.md) work with Lidarr writes disabled. Approved work stays queued until an operator enables submission. Ongoing import tracking, request-linked Import Assistance and notifications remain release goals.
+This is the release target. [Requests and moderation](requests.md) work with Lidarr writes disabled. The monitor can track an approved request through manual import while submission stays paused. A live end-to-end import still requires verification in an isolated library.
 
 1. The administrator claims the local installation, verifies the Lidarr destination, sets the allowed profiles and rolling quota, and issues an individual, expiring invitation. A listener redeems it once, chooses local credentials and signs in.
 2. The listener browses Discover or searches, distinguishes same-name artists and selects an album or eligible EP. The server resolves its release group and checks coverage and existing requests. Only a new eligible submission consumes quota.
@@ -39,7 +39,7 @@ Start with albums and EPs supported by the configured metadata profile. A reques
 - Local accounts are invite-only. Listeners request and follow. Moderators and administrators can approve or decline. Declines require a public reason. Administrators manage users, settings and integrations. Auto-approval is a separate permission, off by default.
 - Apply a configurable rolling seven-day limit to new requests per listener, including auto-approved ones. Show the remaining allowance before submission. Count submissions even after withdrawal or decline. Reject duplicates before charging quota.
 - Staff see pending items in **Review queue** and approved work in **Delivery**. Both show the requester and original observation time. Private audit events identify the decision maker. Listeners see only the public decision reason and progress. Manual submission retries remain disabled.
-- Planned notifications include in-app updates and an optional Discord webhook for a private staff channel. Send album, event and a link. Omit listener identity and raw error text. Delivery failure must never retry a Lidarr operation.
+- [Notifications](notifications.md) reach the requester and current followers on a decision, persistent hold and verified completion or recovery. Optional Discord staff alerts default to off. They describe only the hold or recovery event. The default hold delay is 15 minutes.
 
 ## Import Assistance is required for v0.1
 
@@ -47,7 +47,7 @@ Start with albums and EPs supported by the configured metadata profile. A reques
 
 Administrators open Lidarr to resolve the issue, then request a fresh verification. A corrected preview moves to **Ready for review**. Only full library coverage for the original trusted target can transition the hold to **Verified** and notify followers. Preserve the target across restart and audit each check. Changed or missing evidence requires review. Do not add a force-complete action.
 
-The [integrated dashboard](import-assistance.md) uses the main application’s accounts, permissions and shared database. Request binding remains open. Release acceptance includes the incomplete deluxe album scenario, access controls, restart, outage and recovery tests.
+The [integrated dashboard](import-assistance.md) links eligible holds to approved requests by destination, album and download evidence. Unrelated queue items can still appear in a staff scan. Ambiguous matches stay unresolved. Release acceptance includes the incomplete deluxe album scenario, access controls, restart, outage and recovery tests.
 
 ## How a request progresses
 
@@ -59,7 +59,7 @@ Keep moderation, processing and library evidence separate. A search may finish w
 | Processing | Queued, submitted, waiting for files, needs attention or finished. Show downloading only with matching active queue evidence.                                                                        |
 | Library    | Unknown, missing, partial or imported. A complete import requires a known nonempty track list for the selected release and a file for every expected track. Ambiguous release mappings stay unknown. |
 
-Show the last successful observation time. Preserve the original completion event if files later disappear, update the library badge and allow a fresh request. Never silently reacquire removed music. A provider catalog entry alone cannot establish **Available to play**. Playback access can vary by account.
+A failed check preserves the last successful observation and marks it stale. If a later check confirms missing tracks, the completion event remains and the listener can make a fresh request. The monitor never reacquires removed music. A provider catalog entry alone cannot establish **Available to play**. Playback access can vary by account.
 
 ### Discovery sources
 
@@ -92,24 +92,24 @@ Run one application process serving the compiled web client, REST API and backgr
 
 ### Boundaries and data
 
-- The browser calls same-origin `/api/v1` endpoints for sessions, Discover, setup, requests, moderation and import diagnostics. Use [shared TypeScript contracts](../shared/contracts.mts) and validate inputs again in Fastify. Keep provider credentials on the server. Future generated types must preserve these role-specific projections.
+- The browser calls same-origin `/api/v1` endpoints for sessions, Discover, setup, requests, moderation, notifications and import diagnostics. Use [shared TypeScript contracts](../shared/contracts.mts) and validate inputs again in Fastify. Keep provider credentials on the server. Future generated types must preserve these role-specific projections.
 - `GET /api/v1/libraries` returns configured source names after authentication. `POST /api/v1/discover` accepts source, query and artist strings. Return typed shelves of artists and albums with the source and any search limitation. Use a clean empty result for zero matches, a validation error for invalid selections, a busy response for throttling and an unavailable response for upstream failure. `GET /api/v1/art/:key` resolves registered source IDs server-side. Administrators can view masked state at `GET /api/v1/setup` and use `POST /api/v1/setup/check`, `/save` and `/finish` under the same setup path. See the [setup guide](media-libraries.md).
 - `POST /api/v1/album` accepts the string fields `source` (Lidarr), `id`, `group` (release-group MBID) and `artist` (artist MBID) from one registered Discover result. It requires a session and CSRF token. The server binds all four values to the selection and rechecks the actual upstream identities. Invalid or evicted selections require a fresh search. See [album status and limits](media-libraries.md#verify-an-album-in-lidarr). No file paths or upstream credentials are returned.
-- `GET /api/v1/holds` returns sanitized staff cards. Administrators can scan or recheck through `POST /api/v1/holds/:action`. A failed check preserves the last observation. `GET /ready` exposes worker readiness. `GET /api/v1/jobs` exposes aggregate counts to administrators.
+- `GET /api/v1/holds` returns sanitized staff cards. Administrators can scan or recheck through `POST /api/v1/holds/:action`. Administrators can also repeat a read-only check with `POST /api/v1/requests/recheck`. `GET /ready` reports housekeeping readiness. `GET /api/v1/jobs` exposes aggregate counts to administrators.
 - The request service owns permissions, quota, decisions and events. In one write transaction, enforce quota, insert a request or follow, append the event and enqueue any approved work. A partial unique index permits one active request per release group. A unique follower pair prevents duplicate subscriptions.
 - Store users, sessions, invites, integration settings, album snapshots, requests, followers, events and jobs. Persist stable external IDs separately from Lidarr's local numeric IDs. Keep a display snapshot so history survives metadata outages.
 - Each library adapter maps its own payloads. New requests use a fresh, concurrency-limited Lidarr lookup and coverage check. Do not require a separate music service account. Keep provider lookup failure distinct from zero results.
-- A worker leases each job, performs network calls outside database transactions and persists outcomes. The submission worker reconciles uncertain writes through reads only. Periodic request checks and notifications require separate jobs in a future release.
+- A worker leases each job, performs network calls outside database transactions and persists outcomes. The submission worker reconciles uncertain writes through reads only. A separate read-only monitor checks active requests roughly every minute and finished requests every six hours. Discord delivery uses an independent queue. See [storage and worker operations](storage.md).
 
 ### Lidarr contract and release gates
 
-The [API documentation](https://lidarr.audio/docs/api/) and [upstream OpenAPI specification](https://github.com/Lidarr/Lidarr/blob/develop/src/Lidarr.Api.V1/openapi.json) identify candidate endpoints. See the [pinned compatibility decision](lidarr-compatibility.md) for tested paths and limitations. The optional writer targets Lidarr 3.1.6.5079. Partial albums can be requested but require review before further action. The worker also stops on uncertain edition or queue evidence, previous search activity or an already monitored missing album. A successful search records submission. Continuous tracking to import remains pending.
+The [API documentation](https://lidarr.audio/docs/api/) and [upstream OpenAPI specification](https://github.com/Lidarr/Lidarr/blob/develop/src/Lidarr.Api.V1/openapi.json) identify candidate endpoints. See the [pinned compatibility decision](lidarr-compatibility.md) for tested paths and limitations. The optional writer targets Lidarr 3.1.6.5079. Partial albums can be requested but require review before further action. The worker also stops on uncertain edition or queue evidence, previous search activity or an already monitored missing album. A successful search records submission. The monitor then checks queue and file evidence independently of search completion.
 
 1. Resolve artist and album through artist/lookup and album/lookup. Verify that the external album identifier maps to a release group and round-trips on the tested version.
 2. Before dispatch, re-read the library and configured profiles. Finish immediately if already complete. For an existing artist preserve path, profiles, tags and unrelated monitoring. For a new artist verify that adding the album leaves other albums unmonitored. Stop for review if the operation would broaden scope.
 3. Follow the tested single-album paths for an existing artist with that album or a new artist. An absent album on an existing artist requires review. Re-read the resulting monitoring state before issuing one scoped search if still needed. Check whether creation already initiated a search. Never fall back to an artist-wide search.
 4. After an ambiguous write, use read-only reconciliation against durable command receipts and album coverage. Require review when evidence is insufficient. Never automatically replay an uncertain write.
-5. For future tracking, keep unmatched searches in waiting status with a visible last check. Flag invalid credentials, incompatible profiles or persistent sync failures for staff. Never infer import from command success or queue disappearance.
+5. Keep unmatched searches in waiting status with a visible last check. Preserve previous evidence when configuration or identity no longer matches. Never infer import from command success or queue disappearance.
 
 Revisit the adapter and block the affected automation if the pinned proof cannot round-trip release-group identity, preserve unrelated monitoring, distinguish a partial edition or establish file coverage. If adding an album implicitly searches, suppress any second search. If safe scope cannot be established, retain a read-only workflow with administrator handoff. A new Lidarr API version or metadata behavior requires re-running the proof before extending support.
 
@@ -129,5 +129,5 @@ The security architecture applies to all milestones. Keep disposable integration
 
 1. **Lidarr compatibility test.** Use an isolated disposable instance and test library. Compare before and after state for new and existing artists, excluded EPs, partial albums and already imported albums. Confirm no unrelated changes and no broad searches. Record the version and remaining limitations.
 2. **One complete request.** Exercise setup, login, search, album detail, approval, submission and status. Demonstrate a real import in the isolated library. Test a search with no result and a manual import. Neither a mock response nor a successful command proves import.
-3. **Shared household beta.** Verify invitations, quotas, following, moderation history and recovery. Add notifications. Test simultaneous submissions, forbidden access, restart after upstream acceptance, stale data, webhook outage and backup restoration. Verify the mobile flow from invite to completion.
+3. **Shared household beta.** Verify invitations, quotas, following, moderation history, notifications and recovery. Test simultaneous submissions, forbidden access, restart after upstream acceptance, stale data, webhook outage and backup restoration. Verify the mobile flow from invite to completion.
 4. **Later releases.** Defer external login including Plex, Jellyfin and OIDC, playback and playback links, per-user library entitlements, artist subscriptions, bulk actions and external recommendation feeds. Keep indexer configuration and download management outside Lidseerr.

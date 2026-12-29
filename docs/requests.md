@@ -12,7 +12,7 @@
 ## Staff controls
 
 - **Review queue** shows the requester, album, artist, release group and observation time to moderators and administrators. Confirm approval or give a reason for declining. Notes are visible to the requester and followers. Omit private or technical details. A changed destination or saved Lidarr configuration prevents approval of a stale request. Decline it with an explanation and request the album again after checking setup.
-- **Delivery** lists approved requests, including paused and held work. A successful album search shows **Submitted to Lidarr**. A verified existing import can finish the request without a search. Search success alone does not establish a download, import or playable album. Ongoing synchronization and notifications are separate milestones.
+- **Delivery** lists approved requests, including paused and held work. A successful album search shows **Submitted to Lidarr**. A verified existing import can finish the request without a search. Search success alone does not establish a download, import or playable album. See [progress checks](#progress-checks) and [notifications](notifications.md).
 - **Request policy** requires administrator access. Changes require a sign-in within five minutes. A blank limit allows unlimited requests by default. Set 0 to stop new requests or 1–1000 for a rolling seven-day allowance per account. Declined, withdrawn and automatically approved requests count until they age out. Auto-approval starts off for every account, including staff. Changing a grant ends that user's sessions. Disabling an account removes its grant.
 
 ## Operator safeguards
@@ -27,7 +27,15 @@ For each approval, Lidseerr queues a single job in the decision transaction. The
 
 **Needs staff review** can mean the release is partial, already monitored, previously searched, ambiguous, outside the tested configuration or in an uncertain state. Compare the release group with Lidarr's monitored edition, track files, queue and command history. Use [Import Assistance](import-assistance.md) when there is a matching download hold. A prior operation may have changed monitoring even if no search was confirmed. Never reset the job or repeat the command based on an empty queue.
 
-The worker records intent before each write. On interruption it reconciles expired work with read-only checks against a recorded command ID and exact album, or independently verified full import coverage. Insufficient evidence leaves the request held. M5 provides a read-only staff view of held work. It has no automated retry or manual requeue.
+The worker records intent before each write. On interruption it reconciles expired work with read-only checks against a recorded command ID and exact album, or independently verified full import coverage. Insufficient evidence leaves the request held. Staff can investigate and administrators can retry evidence checks. A recheck cannot replay acquisition.
+
+## Progress checks
+
+**My Requests** shows the decision, processing state, current library coverage and last successful observation separately. An empty search can leave a request waiting for files. Downloading requires a matching active queue item. A completed download can still be processing or waiting for [Import Assistance](import-assistance.md). Listeners see **Import under review** for a matching hold.
+
+With a verified Lidarr setup, the server checks up to five due approved requests per ten-second poll. Active checks are due after one minute and completed requests after six hours. A backlog or slow upstream can delay either. Automatic checks still run with submission disabled. A manual import can satisfy an approved request without a search. Once a completed request loses files, the original decision and completion remain in history. The listener can request the missing music again in Discover. No automatic reacquisition occurs.
+
+In **Delivery**, administrators can choose **Recheck progress** to retry a read after an outage. Stale results retain the previous successful timestamp. Check connectivity and the original saved configuration if the warning persists. Changed connection revisions, conflicting downloads and unverified identities prevent completion. A recheck never changes the saved request destination. An unresolved approval needs operator investigation.
 
 ## API and verification
 
@@ -39,6 +47,7 @@ Routes under `/api/v1/requests` use the existing session. POSTs require the conf
 | Member | POST /status or /create | Use the selected Lidarr source, id, artist and group. Creation also takes follow, empty for a new request or the active request ID for an explicit follow. |
 | Member | POST /withdraw or /unfollow | Supply the request id. Ownership and sharing are checked on the server. |
 | Staff | GET /review or /delivery | Pending decisions or approved deliveries |
+| Administrator | POST /recheck | Supply the approved request id for an audited, read-only check. |
 | Staff | POST /decide | Supply id, decision (approved or declined) and reason, up to 240 characters. |
 | Administrator | GET /policy | Enabled accounts, grants and limit |
 | Recently signed-in administrator | POST /quota or /auto | Supply limit, or userId and enabled (0 or 1). |

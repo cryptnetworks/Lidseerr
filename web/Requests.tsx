@@ -1,16 +1,22 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import {
   ArrowPathIcon,
-  CheckCircleIcon,
   CheckIcon,
   InboxIcon,
+  QueueListIcon,
   MusicalNoteIcon,
   PlusIcon,
   BellIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { request } from './api.mts';
-import { Alert, Button, LoadingSpinner } from './components/Controls.tsx';
+import {
+  Button,
+  ImportStatus,
+  LoadingSpinner,
+  Timestamp,
+} from './components/Controls.tsx';
+import { usePanel } from './Panel.tsx';
 import type {
   Session,
   RequestItem,
@@ -31,7 +37,12 @@ const labels = {
 };
 type ListView = Exclude<keyof typeof labels, 'policy'>;
 type PolicyProps = Props & { accountsChanged: () => void };
-export function Requests({ session, accountsChanged }: PolicyProps) {
+type Assistance = { openImports: (id?: number) => void };
+export function Requests({
+  session,
+  accountsChanged,
+  openImports,
+}: PolicyProps & Assistance) {
   const [tab, open] = useState<keyof typeof labels>('mine');
   const sections = (Object.keys(labels) as (keyof typeof labels)[]).filter(
     (name) =>
@@ -59,15 +70,15 @@ export function Requests({ session, accountsChanged }: PolicyProps) {
       {tab === 'policy' ? (
         <Policy session={session} accountsChanged={accountsChanged} />
       ) : (
-        <RequestList key={tab} session={session} view={tab} />
+        <RequestList
+          key={tab}
+          session={session}
+          view={tab}
+          openImports={openImports}
+        />
       )}
     </div>
   );
-}
-
-function Timestamp({ value }: { value: number }) {
-  const date = new Date(value);
-  return <time dateTime={date.toISOString()}>{date.toLocaleString()}</time>;
 }
 
 function age(value: number) {
@@ -77,78 +88,6 @@ function age(value: number) {
   if (minutes < 1440) return Math.floor(minutes / 60) + ' hr ago';
   const days = Math.floor(minutes / 1440);
   return days === 1 ? '1 day ago' : days + ' days ago';
-}
-
-function errorText(error: unknown) {
-  return error instanceof Error && !(error instanceof TypeError)
-    ? error.message
-    : 'Connection interrupted. Refresh to check the latest status.';
-}
-
-// Keep the response scoped to this screen and session. A failed write can have
-// reached the server, so reload before permitting another action.
-function usePanel<T>(
-  session: Session,
-  path: string,
-  body?: Record<string, string>,
-) {
-  const [data, set] = useState<T>();
-  const [busy, wait] = useState(true);
-  const [error, fail] = useState('');
-  const [message, note] = useState('');
-  const [revision, refresh] = useState(0);
-  useEffect(() => {
-    let current = true;
-    wait(true);
-    fail('');
-    void request<T>(path, session, body)
-      .then((value) => {
-        if (current) set(value);
-      })
-      .catch((err) => {
-        if (current) fail(errorText(err));
-      })
-      .finally(() => {
-        if (current) wait(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [session, path, body, revision]);
-
-  async function change(task: () => Promise<T>, success = '') {
-    if (busy || error) return;
-    wait(true);
-    note('');
-    try {
-      set(await task());
-      note(success);
-    } catch (err) {
-      fail(errorText(err));
-    } finally {
-      wait(false);
-    }
-  }
-  const reload = () => {
-    note('');
-    refresh(revision + 1);
-  };
-  const feedback = error ? (
-    <Alert>
-      {error}
-      <Button disabled={busy} onClick={reload}>
-        Refresh
-      </Button>
-    </Alert>
-  ) : !data ? (
-    <LoadingSpinner label="Loading requests…" />
-  ) : message ? (
-    <p role="status" className="request-success">
-      <CheckCircleIcon />
-      {message}
-    </p>
-  ) : null;
-  return { data, busy, change, feedback, reload, error };
 }
 
 function allowance(q: Quota) {
@@ -180,7 +119,7 @@ export function AlbumAction({
   const { data, busy, feedback, change, error } = usePanel<RequestState>(
     session,
     'requests/status',
-    fields,
+    { body: fields },
   );
   if (!data || error) return <div className="album-action">{feedback}</div>;
   const { active, quota, configured, enabled } = data;
@@ -269,12 +208,74 @@ const decisions = {
 const progress = {
   queued: 'Queued',
   submitted: 'Submitted to Lidarr',
+  checking: 'Checking status',
+  searching: 'Searching',
+  downloading: 'Downloading',
+  processing: 'Processing files',
   waiting: 'Waiting for files',
   review: 'Needs staff review',
+  hold: 'Import under review',
   finished: 'Finished',
 };
+const library = {
+  unknown: 'Unknown',
+  missing: 'Missing',
+  partial: 'Partial import',
+  imported: 'In Lidarr',
+};
+function Progress({ entry }: { entry: RequestItem }) {
+  const check = entry.progress;
+  const state =
+    entry.processing === 'queued' && check?.state === 'checking'
+      ? 'queued'
+      : (check?.state ?? entry.processing);
+  if (!state) return null;
+  return (
+    <div className="tracking">
+      <dl>
+        <div>
+          <dt>Processing</dt>
+          <dd>
+            {state === 'hold' ? <ImportStatus state="hold" /> : progress[state]}
+          </dd>
+        </div>
+        <div>
+          <dt>Library</dt>
+          <dd>
+            {library[check?.library ?? 'unknown']}
+            {check?.covered != null && check.expected != null && (
+              <>
+                {' '}
+                · {check.covered} of {check.expected} tracks
+              </>
+            )}
+          </dd>
+        </div>
+      </dl>
+      {check?.message &&
+        check.state !== 'hold' &&
+        check.message !== progress[state] && <p>{check.message}</p>}
+      <p className="hint">
+        {check?.checked ? (
+          <>
+            Last successful check <Timestamp value={check.checked} />
+          </>
+        ) : (
+          'No successful progress check yet.'
+        )}
+      </p>
+      {check?.stale && (
+        <p className="request-paused">
+          {check.state === 'hold' && 'Status may be out of date. '}
+          Last attempt <Timestamp value={check.attempted} />.
+        </p>
+      )}
+    </div>
+  );
+}
 const historyLabels: Record<string, string> = {
   created: 'Requested',
+  removed: 'Files no longer complete in Lidarr',
   ...decisions,
   ...progress,
 };
@@ -287,7 +288,10 @@ function History({ entry }: { entry: RequestItem }) {
           <li key={i}>
             <Timestamp value={event.time} />
             <span>{historyLabels[event.action] ?? 'Updated'}</span>
-            {event.reason && <p>{event.reason}</p>}
+            {event.reason &&
+              (event.action === 'approved' || event.action === 'declined') && (
+                <p>{event.reason}</p>
+              )}
           </li>
         ))}
       </ol>
@@ -369,11 +373,14 @@ function RequestCard({
   entry,
   view,
   act,
+  admin,
+  openImports,
 }: {
   entry: RequestItem;
   view: ListView;
   act: Act;
-}) {
+  admin: boolean;
+} & Assistance) {
   const staff = view !== 'mine';
   const following = entry.relation === 'following';
   const reason = entry.history.find((h) => h.action === entry.decision)?.reason;
@@ -387,6 +394,7 @@ function RequestCard({
           <small>
             {[
               entry.type || 'Album',
+              ...(staff ? ['Request #' + entry.id] : []),
               staff
                 ? 'Requested by ' + (entry.requester || 'former member')
                 : following
@@ -401,18 +409,20 @@ function RequestCard({
           <strong className={entry.decision}>
             {decisions[entry.decision]}
           </strong>
-          {entry.processing && <p>{progress[entry.processing]}</p>}
         </div>
       </div>
       <p className="request-when">
         {staff && <>{age(entry.created)} · </>}Requested{' '}
         <Timestamp value={entry.created} />
       </p>
+      <Progress entry={entry} />
       {staff && (
         <div className="request-target">
-          <p>
-            Last checked <Timestamp value={entry.observedAt} />
-          </p>
+          {!entry.progress && (
+            <p>
+              Last album check <Timestamp value={entry.observedAt} />
+            </p>
+          )}
           <p>
             MusicBrainz release group <code>{entry.group}</code>
           </p>
@@ -426,8 +436,34 @@ function RequestCard({
           <p>Shared requests cannot be withdrawn while others follow them.</p>
         )}
       <History entry={entry} />
+      {entry.decision === 'approved' &&
+        (admin || (staff && entry.progress?.state === 'hold')) && (
+          <div className="request-actions">
+            {staff && entry.progress?.state === 'hold' && (
+              <Button onClick={() => openImports(entry.id)}>
+                <QueueListIcon />
+                Review import
+              </Button>
+            )}
+            {admin && (
+              <Button
+                title="Read the latest status without submitting another search."
+                onClick={() =>
+                  act(
+                    'recheck',
+                    { id: String(entry.id) },
+                    'Progress check requested. No new search was submitted.',
+                  )
+                }
+              >
+                <ArrowPathIcon />
+                Recheck progress
+              </Button>
+            )}
+          </div>
+        )}
       {view === 'delivery' ? (
-        entry.processing === 'review' && (
+        (entry.progress?.state ?? entry.processing) === 'review' && (
           <p className="request-paused">
             Check Lidarr’s queue, history and monitoring settings before
             intervening. Repeating the submission could start a duplicate
@@ -475,11 +511,16 @@ function RequestCard({
     </article>
   );
 }
-function RequestList({ session, view }: Props & { view: ListView }) {
+function RequestList({
+  session,
+  view,
+  openImports,
+}: Props & Assistance & { view: ListView }) {
   const route = view === 'mine' ? 'requests' : 'requests/' + view;
   const { data, busy, feedback, reload, change, error } = usePanel<RequestData>(
     session,
     route,
+    { poll: view !== 'review' },
   );
   const act: Act = (path, fields, note) =>
     void change(async () => {
@@ -489,14 +530,20 @@ function RequestList({ session, view }: Props & { view: ListView }) {
   return (
     <>
       {feedback}
-      {data && !error && (
+      {data && (
         <>
+          {error && (
+            <p className="request-paused">
+              Showing the last saved status. Refresh before taking another
+              action.
+            </p>
+          )}
           <div className="request-summary">
             <div>
               {view === 'delivery' ? (
                 <p>
-                  Approved requests · Queued, submitted or awaiting staff
-                  investigation
+                  Approved requests · Rechecking progress reads Lidarr without
+                  starting a new search.
                 </p>
               ) : view === 'review' ? (
                 <p>
@@ -514,10 +561,18 @@ function RequestList({ session, view }: Props & { view: ListView }) {
               )}
               {!data.enabled && <Paused />}
             </div>
-            <Button disabled={busy} onClick={reload}>
-              <ArrowPathIcon />
-              Refresh
-            </Button>
+            {view !== 'mine' && (
+              <Button onClick={() => openImports()}>
+                <QueueListIcon />
+                Import Assistance
+              </Button>
+            )}
+            {!error && (
+              <Button disabled={busy} onClick={reload}>
+                <ArrowPathIcon />
+                Refresh
+              </Button>
+            )}
           </div>
           {busy && <LoadingSpinner label="Updating requests…" />}
           {!data.items.length ? (
@@ -539,13 +594,15 @@ function RequestList({ session, view }: Props & { view: ListView }) {
               </p>
             </article>
           ) : (
-            <fieldset disabled={busy} aria-label={labels[view]}>
+            <fieldset disabled={busy || !!error} aria-label={labels[view]}>
               {data.items.map((entry) => (
                 <RequestCard
                   key={entry.id}
                   entry={entry}
                   view={view}
                   act={act}
+                  admin={session.user.role === 'admin'}
+                  openImports={openImports}
                 />
               ))}
             </fieldset>

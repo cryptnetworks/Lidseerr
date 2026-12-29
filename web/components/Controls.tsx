@@ -43,3 +43,21 @@ export function Alert({ children }: { children: ReactNode }) {
     </div>
   );
 }
+
+export function Timestamp({ value }: { value: number }) {
+  const date = new Date(value);
+  return <time dateTime={date.toISOString()}>{date.toLocaleString()}</time>;
+}
+
+export function ImportStatus({
+  state,
+}: {
+  state: 'hold' | 'review' | 'imported';
+}) {
+  const labels = {
+    hold: 'Import under review',
+    review: 'Ready for review',
+    imported: 'Verified import',
+  };
+  return <strong className={'import-status ' + state}>{labels[state]}</strong>;
+}

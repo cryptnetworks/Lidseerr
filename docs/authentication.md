@@ -13,6 +13,8 @@ Role, access and invitation changes require an administrator sign-in within the 
 
 Listeners can request albums, follow requests and withdraw their own unshared pending requests. Moderators and administrators can approve or decline pending items. In **My Requests → Request policy**, an administrator signed in within the last five minutes can set a weekly limit and manage individual auto-approval grants. Auto-approval starts off for every role. Changing a grant signs out the affected account, including your own. Disabling an account removes its grant. See [requests and moderation](requests.md).
 
+The [notification inbox](notifications.md) shows updates for your requests and current follows. Staff can see sanitized [Import Assistance](import-assistance.md) diagnostics. Only administrators can scan the queue or repeat a read-only request or import check. Saving **Notifications → Alert settings** requires an administrator sign-in within the last five minutes.
+
 ## Session controls
 
 - The server stores Argon2id password hashes with random salts and digests of opaque session and invitation tokens. Password hashing uses 19 MiB, two passes and one lane, with up to four concurrent operations.
@@ -22,7 +24,7 @@ Listeners can request albums, follow requests and withdraw their own unshared pe
 
 ## Recover an existing administrator
 
-Recovery requires local control of the service account. The web API has no recovery endpoint. This command changes only the selected enabled administrator's password. It signs out **every account**, cancels **all outstanding invitations** and moves queued or leased outbound jobs to review. It preserves account roles, provider credentials, library settings and local housekeeping. It cannot create an account, promote a listener or reopen bootstrap.
+Recovery requires local control of the service account. The web API has no recovery endpoint. This command changes only the selected enabled administrator's password. It signs out **every account**, cancels **all outstanding invitations** and moves queued or leased submission jobs to review. Recovery disables Discord delivery, cancels queued alerts and marks in-flight sends uncertain. It preserves account roles, provider credentials, library settings and local housekeeping. It cannot create an account, promote a listener or reopen bootstrap.
 
 1. Stop Lidseerr and any automatic restarts. Take an encrypted, consistent backup of the stopped data directory. Retain provider credential files separately. Confirm the database belongs to the service account and grants no group or other access.
 2. From the checkout root, run the following command in a trusted interactive terminal as the service account. Replace `operator` with the existing administrator username.
@@ -31,11 +33,11 @@ Recovery requires local control of the service account. The web API has no recov
    node server/recover.mts operator
    ```
 
-3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 4 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
-4. Restart with `LIDARR_SUBMISSION_URL` unset, sign in again and check **Activity** for the recovery event. Issue replacement invitations only as needed. Review account permissions and reconcile outstanding work with Lidarr before enabling submissions. Recovery places queued requests in review and records the change in their history. They cannot resume automatically.
+3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 5 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
+4. Restart with `LIDARR_SUBMISSION_URL` and `DISCORD_WEBHOOK_FILE` unset, sign in again and check **Activity** for the recovery event. Issue replacement invitations only as needed. Review permissions and reconcile outstanding work with Lidarr and the staff channel before enabling either integration again. Read-only progress checks can still verify imports. Recovery never replays a submission or uncertain alert.
 
 The application and recovery process coordinate through SQLite locking on the sibling `lidseerr.sqlite.lock` file. The file may remain after shutdown. The operating system releases its lock when the owner exits. Never delete it to bypass a running process. If recovery fails, check that the service has stopped, the private data directory and build version match, the administrator is enabled and the password entries match. Preserve the original database if a consistency check fails.
 
 ## Verification
 
-After building, run `node --test server/app.test.mts server/recover.test.mts server/request-flow.test.mts`. These tests use isolated accounts and databases, including concurrent redemptions, unauthorized requests, session rotation, policy changes, recovery rollback and startup exclusion.
+After building, run `node --test server/app.test.mts server/recover.test.mts server/request-flow.test.mts server/notifications.test.mts`. These tests use isolated accounts and databases, including concurrent redemptions, unauthorized requests, session rotation, policy changes, recovery rollback and startup exclusion.

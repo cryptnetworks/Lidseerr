@@ -1475,3 +1475,145 @@ body:has(.discovery dialog[open]) {
     text-align: left;
   }
 }
+
+/* Import evidence and notifications */
+.tracking,
+.hold-evidence {
+  padding: 14px;
+  margin: 14px 0;
+  border-radius: 8px;
+  background: #111827b3;
+}
+.tracking dl {
+  margin: 0;
+  gap: 10px 36px;
+}
+.tracking dd {
+  text-transform: none;
+}
+.tracking dl + p {
+  margin-top: 10px;
+}
+.tracking .hint,
+.tracking .hint time {
+  color: #aeb9cb;
+}
+.hold-evidence {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(164px, 100%), 1fr));
+}
+.hold-state,
+.inbox-list li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.hold-state {
+  margin-bottom: 14px;
+}
+.hold-state small {
+  margin-left: auto;
+}
+.hold-card h2 {
+  margin-bottom: 2px;
+}
+.hold-card footer p {
+  margin-right: auto;
+}
+.import-status {
+  display: inline-block;
+  color: #fde68a;
+  background: #78350f88;
+  font-size: 13px;
+  padding: 4px 11px;
+  border-radius: 20px;
+}
+.import-status.imported {
+  color: #a7f3d0;
+  background: #065f4688;
+}
+.import-status.review {
+  color: #c7d2fe;
+  background: #3730a380;
+}
+.inbox-bell {
+  position: relative;
+  padding: 0;
+  width: 38px;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+}
+.inbox-bell svg {
+  width: 24px;
+  height: 24px;
+}
+.inbox-bell span {
+  position: absolute;
+  right: -4px;
+  top: -3px;
+  border-radius: 12px;
+  padding: 0 4px;
+  min-width: 18px;
+  background: #be123c;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 700;
+}
+.inbox-list {
+  list-style: none;
+  padding: 0;
+  border-radius: 8px;
+  background: #1f2937;
+  overflow: hidden;
+}
+.inbox-list li {
+  padding: 18px;
+  border-left: 3px solid transparent;
+  justify-content: space-between;
+}
+.inbox-list li + li {
+  border-top: 1px solid var(--line);
+}
+.inbox-list li.unread {
+  background: #312e814d;
+  border-left-color: #818cf8;
+}
+.inbox-list h2 {
+  margin: 4px 0 0;
+  font-size: 18px;
+}
+.inbox-list time {
+  color: #aeb9cb;
+  font-size: 13px;
+}
+.notification-settings fieldset {
+  display: grid;
+  gap: 14px;
+  font-size: 14px;
+}
+@media (max-width: 540px) {
+  header {
+    gap: 8px;
+  }
+  .quick .popup {
+    left: -32px;
+    right: -96px;
+  }
+  .hold-state small {
+    margin-left: 0;
+  }
+  .hold-card footer {
+    justify-content: space-between;
+  }
+  .hold-evidence {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    font-size: 14px;
+  }
+  .hold-evidence dt {
+    font-size: 13px;
+  }
+}

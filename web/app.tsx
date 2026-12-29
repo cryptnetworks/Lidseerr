@@ -1,3 +1,5 @@
+import { Imports } from './Imports.tsx';
+import { Notifications, useInbox } from './Notifications.tsx';
 import { Setup } from './Setup.tsx';
 import { Requests } from './Requests.tsx';
 import { Discover } from './Discover.tsx';
@@ -6,6 +8,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   MusicalNoteIcon,
   HomeIcon,
+  BellIcon,
   InboxIcon,
   EyeIcon,
   EyeSlashIcon,
@@ -13,18 +16,15 @@ import {
   MagnifyingGlassIcon,
   EllipsisHorizontalIcon,
   Bars3BottomLeftIcon,
-  ArrowPathIcon,
-  ArrowTopRightOnSquareIcon,
   UsersIcon,
   UserCircleIcon,
   QueueListIcon,
   ArrowRightStartOnRectangleIcon,
   ClockIcon,
   SignalIcon,
-  CheckCircleIcon,
 } from '@heroicons/react/24/outline';
 import { request } from './api.mts';
-import type { Session, User, Holds, Source } from '../shared/contracts.mts';
+import type { Session, User, Source } from '../shared/contracts.mts';
 import './style.css';
 
 function Brand() {
@@ -244,156 +244,6 @@ function Login({ setup }: { setup: boolean }) {
     </main>
   );
 }
-const reasons: Record<string, string> = {
-  missing: 'Missing tracks',
-  unmatched: 'Unmatched tracks',
-  similarity: 'Low match confidence',
-  path: 'File access',
-  multiple: 'Multiple versions',
-  metadata: 'Metadata',
-  unknown: 'Needs investigation',
-  review: 'Ready for review',
-  imported: 'Verified import',
-};
-function Imports({ session }: { session: Session }) {
-  const [data, set] = useState<Holds>(),
-    [verified, toggle] = useState(false);
-  const { busy, run, message, note } = useAction();
-  const admin = session.user.role === 'admin';
-  function load(action?: string) {
-    return run(async () => {
-      const result = await request<Holds>(
-        'holds' + (action ? '/' + action : ''),
-        session,
-        action ? {} : undefined,
-      );
-      set(result);
-      if (action === 'scan') {
-        toggle(false);
-        note(
-          result.errors
-            ? 'Some entries were unavailable. Scan again.'
-            : 'Scan complete. Recheck existing holds individually.',
-        );
-      } else if (action)
-        note(
-          result.cards.find((c) => c.key === action)?.finding === 'imported'
-            ? 'Import confirmed. See Verified.'
-            : 'Still on hold. Review the latest guidance.',
-        );
-    });
-  }
-  useEffect(() => {
-    void load();
-  }, []);
-  const open = data?.cards.filter((c) => c.finding !== 'imported') ?? [],
-    done = data?.cards.filter((c) => c.finding === 'imported') ?? [];
-  const cards = verified ? done : open;
-  return (
-    <>
-      <section>
-        <div>
-          <h1>Import Assistance</h1>
-          <p>
-            {admin
-              ? 'Review stalled albums and confirm imports after corrections in Lidarr.'
-              : 'Review matching issues. An administrator can verify corrections.'}
-          </p>
-        </div>
-        {admin && data?.configured && (
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={() => load('scan')}
-          >
-            <ArrowPathIcon />
-            Scan queue
-          </button>
-        )}
-      </section>
-      <p role="status">{busy ? 'Checking…' : message}</p>
-      {data &&
-        (!data.configured ? (
-          <article className="empty">
-            <SignalIcon />
-            <h2>Lidarr is not connected</h2>
-            <p>
-              {admin
-                ? 'Open Setup for connection instructions.'
-                : 'Ask your administrator to connect a library.'}
-            </p>
-          </article>
-        ) : (
-          <>
-            <div className="tabs">
-              <button aria-pressed={!verified} onClick={() => toggle(false)}>
-                On hold · {open.length}
-              </button>
-              <button aria-pressed={verified} onClick={() => toggle(true)}>
-                Verified · {done.length}
-              </button>
-            </div>
-            {!cards.length && (
-              <article className="empty">
-                <CheckCircleIcon />
-                <h2>
-                  {verified ? 'No verified imports yet' : 'No saved holds'}
-                </h2>
-                {admin && !verified && (
-                  <p>
-                    Scan the queue for completed downloads that need attention.
-                  </p>
-                )}
-              </article>
-            )}
-            {cards.map((c) => (
-              <article key={c.key}>
-                <small>{reasons[c.finding]}</small>
-                <h2>{c.title}</h2>
-                <p>{c.artist}</p>
-                <dl>
-                  {[
-                    ['Monitored', c.monitored],
-                    ['Detected', c.edition],
-                    [
-                      'Mapped',
-                      c.mapped != null ? c.mapped + ' / ' + c.expected : null,
-                    ],
-                    [
-                      'Imported',
-                      c.covered != null ? c.covered + ' / ' + c.expected : null,
-                    ],
-                  ].map(([k, v]) =>
-                    v ? (
-                      <div key={k}>
-                        <dt>{k}</dt>
-                        <dd>{v}</dd>
-                      </div>
-                    ) : null,
-                  )}
-                </dl>
-                <p>{c.guidance}</p>
-                <footer>
-                  <time>Checked {new Date(c.checked).toLocaleString()}</time>
-                  {admin && !verified && (
-                    <>
-                      <a target="_blank" rel="noreferrer" href={data.lidarr}>
-                        Open Lidarr <ArrowTopRightOnSquareIcon />
-                      </a>
-                      <button disabled={busy} onClick={() => load(c.key)}>
-                        Recheck import
-                      </button>
-                    </>
-                  )}
-                </footer>
-              </article>
-            ))}
-          </>
-        ))}
-    </>
-  );
-}
-
 type Access = {
   members: (User & { enabled: number })[];
   invites: { id: number; expires: number }[];
@@ -581,12 +431,16 @@ function Shell({ session }: { session: Session }) {
   const [source, select] = useState<Source>();
   const [term, setTerm] = useState('');
   const [visit, bump] = useState(0);
+  const [linkedRequest, link] = useState<number>();
+  const inbox = useInbox(session);
+  const unread = inbox.data?.unread ?? 0;
   const pages = [
     { name: 'Discover', icon: HomeIcon, view: Discover },
     { name: 'My Requests', icon: InboxIcon, view: Requests },
     ...(staff
       ? [{ name: 'Import Assistance', icon: QueueListIcon, view: Imports }]
       : []),
+    { name: 'Notifications', icon: BellIcon, view: Notifications },
     ...(admin
       ? [
           { name: 'People', icon: UsersIcon, view: Members },
@@ -606,7 +460,12 @@ function Shell({ session }: { session: Session }) {
   useEffect(() => {
     const check = async () => {
       try {
-        const latest = await request<Partial<Session>>('session');
+        const latest = await request<Partial<Session>>(
+          'session',
+          undefined,
+          undefined,
+          { poll: true },
+        );
         if (latest.csrf !== session.csrf) location.reload();
       } catch {
         location.reload();
@@ -627,7 +486,9 @@ function Shell({ session }: { session: Session }) {
   const filtered = pages.filter((p) =>
     p.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  function navigate(n: number, music = '') {
+  function navigate(n: number, music = '', requestId?: number) {
+    if (pages[n].view === Notifications) inbox.reload();
+    link(requestId);
     setTerm(music);
     bump((value) => value + 1);
     choose(n);
@@ -739,6 +600,20 @@ function Shell({ session }: { session: Session }) {
             </div>
           )}
         </div>
+        <button
+          className="inbox-bell"
+          aria-label={
+            unread ? 'Notifications, ' + unread + ' unread' : 'Notifications'
+          }
+          onClick={() =>
+            navigate(pages.findIndex((p) => p.view === Notifications))
+          }
+        >
+          <BellIcon />
+          {unread > 0 && (
+            <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>
+          )}
+        </button>
         <div className="profile">
           <button
             className="avatar"
@@ -783,6 +658,16 @@ function Shell({ session }: { session: Session }) {
           term={term}
           clear={() => navigate(0)}
           accountsChanged={reloadAccounts}
+          inbox={inbox}
+          linkedRequest={linkedRequest}
+          openImports={(id?: number) => {
+            if (staff)
+              navigate(
+                pages.findIndex((p) => p.view === Imports),
+                '',
+                id,
+              );
+          }}
           done={(invite: boolean) => {
             select(undefined);
             navigate(invite ? pages.findIndex((p) => p.view === Members) : 0);

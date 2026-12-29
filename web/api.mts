@@ -4,6 +4,7 @@ export async function request<T>(
   route: string,
   session?: Session,
   data?: Record<string, string>,
+  { poll = false }: { poll?: boolean } = {},
 ): Promise<T> {
   const response = await fetch('/api/v1/' + route, {
     method: data ? 'POST' : 'GET',
@@ -12,7 +13,9 @@ export async function request<T>(
           'Content-Type': 'application/json',
           'X-CSRF-Token': session?.csrf ?? '',
         }
-      : {},
+      : poll
+        ? { 'X-Lidseerr-Poll': '1' }
+        : {},
     body: data ? JSON.stringify(data) : undefined,
   });
   if (response.status === 401 && session && route !== 'password')

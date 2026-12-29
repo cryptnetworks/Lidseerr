@@ -16,14 +16,22 @@ Replace the example with your Lidarr base URL. Only literal private IPv4 address
 
 ## Resolve a hold
 
-1. Choose **Scan queue** to discover new holds. It reads up to ten pages of 100 records and rejects incomplete snapshots. Existing holds keep their last observation until you recheck them.
-2. Compare **Monitored** with **Detected** and the mapped track count. Missing tracks, extra files and uncertain evidence require different checks. A count alone cannot identify a release. An unspecified label means Lidarr did not provide a recognized edition description.
+1. Choose **My Requests → Delivery → Review import** for a linked hold. Administrators can also use **Scan queue** in Import Assistance to discover new holds. It reads up to ten pages of 100 records and rejects incomplete snapshots. Linked requests refresh automatically. Standalone holds need an administrator recheck.
+2. Compare **Monitored edition** with **Detected edition** and the mapped track count. Missing tracks, extra files and uncertain evidence require different checks. A count alone cannot identify a release. An unspecified label means Lidarr did not provide a recognized edition description.
 3. Choose **Open Lidarr**, sign in separately and review the matching item in Activity → Queue. Verify the artist, edition, expected files and track mappings. Resolve file access or missing files before considering a manual import. Avoid forcing an ambiguous match.
 4. Choose **Recheck import**. A corrected preview remains on hold even if every track maps. Complete any necessary operator-approved import in Lidarr and recheck. **Verified** requires the original album, release, full track set and positive-size file records. The link to Lidarr has no credentials.
 5. If the connection fails, the previous observation stays visible with its timestamp. A changed release, ambiguous identity or missing target stays unresolved. Investigate in Lidarr. There is no dismissal or automatic release reassignment.
 
-## Scope and evidence
+## Request binding and recovery
 
-The current application scans eligible completed downloads with a known album and download ID, including items outside Lidseerr. Identical album and download IDs share an entry. No automatic retry, dismissal, file operation or monitoring change is available. Verified entries are historical. The administrator Activity view displays the 50 most recent events. Automatic retention cleanup and links to future request records remain open.
+A matching hold requires a completed queue entry with a blocked or failed import. An active download or pending import alone does not trigger a hold. Lidseerr checks the release group, artist and local album identity against the approved request. It saves a fingerprint of the album and download, the connection revision, and the detected release and expected track IDs when available. It never chooses an edition by track count. Unrelated downloads and ambiguous observations cannot satisfy that hold.
 
-Browser testing used a private [Lidarr 3.1.6.5079 lab](../probes/lidarr/README.md), a fictional album and generated silence. A five-track deluxe hold progressed to a six-track corrected preview. Only after the simulated operator import did all six tracks have file records. The dashboard retained the target through three launches.
+A corrected preview shows **Ready for review**. If the queue entry goes away, Lidseerr still needs the monitored release and every original track ID matched to a distinct positive-size file. Missing evidence stays unresolved. A hold prevents another automatic submission. The administrator recheck only reads Lidarr and updates Lidseerr's evidence and audit history. It cannot force a match, move files, switch releases or dismiss the hold.
+
+**On hold** and **Verified** separate open and historical entries. Scans can also surface items outside Lidseerr. Request-linked holds qualify for [notifications](notifications.md) after the configured delay. The listener sees a neutral status. Diagnostic counts, matching guidance, the private download identifier and the configured destination stay out of listener responses.
+
+## Access and verification
+
+Staff can read `GET /api/v1/holds`. Only administrators receive the credential-free Lidarr link. Administrator actions use `POST /api/v1/holds/scan` or `POST /api/v1/holds/{key}` with an empty JSON object, the configured origin and session CSRF token. A linked recheck follows the same verification path as the request worker. Activity shows the latest 50 events.
+
+The [disposable delivery lab](../probes/lidarr/README.md#request-linked-import-assistance) used Lidarr 3.1.6.5079 with generated silence and fictional metadata. Six separate application processes shared a temporary database. Lidarr initially monitored the four-track standard edition. A five-track download mapped to the six-track deluxe release. The corrected preview and five imported files both stayed on hold. The final file completed the request and the verified result persisted after restart.
