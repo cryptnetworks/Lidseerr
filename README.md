@@ -6,4 +6,11 @@ A self-hosted music request app for Lidarr, inspired by [Seerr](https://docs.see
 
 See the [product and architecture proposal](docs/design.md) for scope, stack, and acceptance tests. There is no runnable release yet.
 
+## Design and delivery
+
+- [Selective Seerr frontend reuse](docs/frontend-reuse.md)
+- [Security architecture draft](docs/security-architecture.md)
+- [Threat model and verification plan](docs/security-verification.md)
+- [GitHub milestones](https://github.com/cryptnetworks/Lidseerr/milestones)
+
 [MIT license](LICENSE)

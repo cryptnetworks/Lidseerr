@@ -3,7 +3,7 @@
 Status | Proposed for v0.1
 --- | ---
 Primary user | A listener with access to a shared music library
-First milestone | Request one album and verify its import without changing other albums
+First end-to-end goal | Request one album and verify its import without changing other albums
 
 ## Listener experience
 
@@ -45,6 +45,8 @@ Show the last successful observation time. Preserve the original completion even
 
 ## Architecture and stack
 
+The [selective Seerr reuse decision](frontend-reuse.md) covers presentation only. Keep authorization, sessions, API contracts and music workflows local.
+
 Run one application process serving the compiled web client, REST API and background worker. A single container and one persistent local volume should be enough alongside an existing Lidarr instance.
 
 | Layer | Proposed choice | Reason |
@@ -78,6 +80,8 @@ The [API documentation](https://lidarr.audio/docs/api/) and [upstream OpenAPI sp
 
 ## Security and operations
 
+See the [security architecture draft](security-architecture.md) and [threat model and verification plan](security-verification.md) for proposed controls, assumptions and unresolved risks.
+
 Use Argon2id for passwords, expiring single-use hashed invitations, revocable server sessions and HttpOnly SameSite cookies with Secure under HTTPS. Require HTTPS for remote access. Validate origin and CSRF tokens on writes. Rate-limit login, lookup and request creation. Enforce role and object access on every route.
 
 Allow private LAN Lidarr hosts through explicit administrator configuration. Restrict upstream requests to configured destinations and fixed paths, disable redirects, enforce timeouts and response size limits, and never forward credentials to artwork hosts. Encrypt stored integration secrets with an established authenticated encryption library and a separate mounted key. Redact credentials, cookies and webhook URLs from logs. Protect backups and retain the key separately.
@@ -85,6 +89,8 @@ Allow private LAN Lidarr hosts through explicit administrator configuration. Res
 Ship a SQLite-aware backup and restore procedure, test migrations against a restored copy, and document rollback using the previous image and pre-upgrade backup. Run formatting, lint, type checks, tests, build, secret detection, CodeQL and dependency checks on pull requests. Scan release images, generate an SBOM, sign images and publish provenance. Verify both architectures before claiming support.
 
 ## Delivery order and acceptance
+
+Before implementation, review trust boundaries, operator assumptions and test requirements in M0.
 
 1. **Lidarr compatibility test.** Use an isolated disposable instance and test library. Compare before and after state for new and existing artists, excluded EPs, partial albums and already imported albums. Confirm no unrelated changes and no broad searches. Record the version and remaining limitations.
 2. **One complete request.** Build setup, login, search, album detail, approval, submission and status. Demonstrate a real import in the isolated library. Test a search with no result and a manual import. Neither a mock response nor a successful command proves import.

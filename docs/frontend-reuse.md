@@ -1,0 +1,28 @@
+# Selective Seerr frontend reuse
+
+**Accepted direction.** Adapt presentation components and familiar navigation while keeping Lidseerr's API, security policy and music workflows independent. Track the first ports in [#39](https://github.com/cryptnetworks/Lidseerr/issues/39). No Seerr code or assets have been imported in this proposal.
+
+## Source and scope
+
+Review baseline is [Seerr v3.5.2 at 18a90b4](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275). Pin source revisions so each change can be reviewed. A full fork would couple Lidseerr to movie and TV models, Next.js routing and Seerr's permission and session code. Recreating every basic control would duplicate work.
+
+| Area | Decision |
+| --- | --- |
+| [Common](https://github.com/seerr-team/seerr/tree/v3.5.2/src/components/Common) | Evaluate Button, Alert, LoadingSpinner and Table first. Port on demand after accessibility and dependency review. |
+| [Layout](https://github.com/seerr-team/seerr/tree/v3.5.2/src/components/Layout) | Adapt sidebar, mobile menu, search placement and spacing. Supply local routes, counts and actions. |
+| [Slider](https://github.com/seerr-team/seerr/tree/v3.5.2/src/components/Slider) | Evaluate scrolling behavior with a generic placeholder and keyboard controls. Avoid importing TitleCard through its default placeholder. |
+| Album cards and requests | Build square artwork, release group identity, edition guidance, library evidence and matching holds around Lidseerr contracts. |
+| Login, permissions, settings and jobs | Implement locally. Do not import Seerr server models, authentication, API calls, tracking, service workers, logos or unreviewed assets. |
+
+## Client boundary
+
+Prefer React, Vite and Tailwind with optional Headless UI and Heroicons where a port needs them. Keep routing and server state in the application layer. Evaluate dependencies individually before adoption. Preserve local design tokens and test dynamically constructed styles in a production build.
+
+1. Shared UI receives typed data, accessible names and callbacks. Enforce an import allowlist for shared modules, including transitive imports. Reject network calls, browser credential storage and server dependencies.
+2. Screen components map local API responses into view models. The API client owns same-origin requests, CSRF handling and session expiry. Do not prefetch staff data for listeners.
+3. The server enforces object permissions and serializes only allowed fields. Hiding a control provides no access protection.
+4. Test keyboard and pointer behavior, focus restoration, accessible names and states, mobile layouts and account changes. Check that downloaded assets contain no server settings or credentials.
+
+## Port inventory and distribution
+
+With the first copied component, create a repository inventory with local path, upstream permalink at a full commit, modifications, dependencies, license and tests. Preserve the complete [upstream MIT notice](https://github.com/seerr-team/seerr/blob/v3.5.2/LICENSE), including the original copyright, in THIRD_PARTY_NOTICES.md alongside Lidseerr's own license. Ship applicable notices with the image and distributed client and verify both in release checks. Check icons, fonts and dependencies separately. Review upstream changes manually against the inventory before updating ports.
