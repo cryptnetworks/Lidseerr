@@ -34,7 +34,7 @@ RUN mkdir -p /runtime/etc/apk /runtime/usr/local/bin \
  && cp -RL /etc/apk/keys /runtime/etc/apk/ \
  && echo 'https://dl-cdn.alpinelinux.org/alpine/v3.25/main' > /runtime/etc/apk/repositories \
  && apk --root /runtime --no-cache add --initdb --no-scripts \
-      musl=1.2.6-r7 libstdc++=15.2.0-r9 libgcc=15.2.0-r9 libatomic=15.2.0-r9 \
+      musl=1.2.6-r9 libstdc++=15.2.0-r9 libgcc=15.2.0-r9 libatomic=15.2.0-r9 \
       ca-certificates-bundle=20261020-r0 \
  && cp -L /etc/alpine-release /etc/os-release /runtime/etc/ \
  && cp /usr/local/bin/node /runtime/usr/local/bin/ \
