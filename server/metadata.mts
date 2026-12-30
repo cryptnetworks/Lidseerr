@@ -1,3 +1,4 @@
+import { filterShelves } from './lists.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Music, User } from '../shared/contracts.mts';
@@ -30,6 +31,7 @@ export function registerMetadata(
     artist: string,
     valid: () => boolean,
   ) => Promise<Music>,
+  fallback?: (item: Music) => string | undefined,
 ) {
   const path = '/api/v1/metadata';
   const mb = musicBrainz(transport);
@@ -120,17 +122,35 @@ export function registerMetadata(
     },
     async (req) => {
       const user = authorize(req, 'user');
-      const { query, artist } = body(req, 'query', 'artist');
+      const {
+        query,
+        artist,
+        page = '0',
+      } = body(
+        req,
+        'query',
+        'artist',
+        ...(Object.hasOwn(req.body ?? {}, 'page') ? ['page'] : []),
+      );
+      if (!/^(?:[0-9]|1[0-9])$/.test(page))
+        throw new ApiError(400, 'Invalid page.');
       if (artist ? !!query : !validSearch(query))
         throw new ApiError(400, 'Use an artist or album name.');
       const { valid, prefix, revision } = access(req, user, artist);
-      const shelves = await mb.search(query.trim(), artist, revision, valid);
+      const results = await mb.search(
+        query.trim(),
+        artist,
+        revision,
+        valid,
+        Number(page),
+      );
       if (!valid()) throw recentResult();
-      if (!shelves)
+      if (!results)
         throw new ApiError(
           502,
           'MusicBrainz search is unavailable. Try again later.',
         );
+      const shelves = filterShelves(db, results.shelves);
       for (const row of shelves) {
         for (const item of row.items) {
           if (item.kind === 'artist') remember(prefix + item.id);
@@ -140,7 +160,18 @@ export function registerMetadata(
           }
         }
       }
-      return { shelves: shelves.filter((row) => row.items.length) };
+      return {
+        shelves: shelves
+          .filter((row) => row.items.length)
+          .map((s) => ({
+            ...s,
+            items: s.items.map((item) => ({
+              ...item,
+              fallbackArt: fallback?.(item),
+            })),
+          })),
+        ...(results.more ? { more: true } : {}),
+      };
     },
   );
   app.post(

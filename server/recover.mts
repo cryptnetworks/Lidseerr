@@ -46,6 +46,12 @@ export async function recoverAdministrator(
         UPDATE channel_delivery SET state='cancelled' WHERE state='queued';
         UPDATE channel_delivery SET state='uncertain' WHERE state='sending';
         UPDATE push_subscriptions SET active=0;
+        UPDATE member_mail_config SET enabled=0,revision=revision+1;
+        DELETE FROM member_challenges;
+        UPDATE member_devices SET active=0;
+        UPDATE member_preferences SET email=0,revision=revision+1;
+        UPDATE member_delivery SET state='cancelled' WHERE state='queued';
+        UPDATE member_delivery SET state='uncertain' WHERE state='sending';
         UPDATE discord_delivery SET state='cancelled' WHERE state='queued';
         UPDATE discord_delivery SET state='uncertain' WHERE state='sending';
         INSERT INTO request_history(requestId,time,action)

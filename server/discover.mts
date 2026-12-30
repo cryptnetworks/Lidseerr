@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
   lookup,
   lookupArtist,
+  refreshSelection,
   matchReleaseGroup,
   validSearch,
 } from './lookup.mts';
@@ -25,6 +26,11 @@ import {
   type Library,
 } from './media.mts';
 
+import { catalogInfo, annotate } from './catalog-info.mts';
+import { allowed } from './access.mts';
+import type { User } from '../shared/contracts.mts';
+import { assertAllowed, filterShelves } from './lists.mts';
+import { playbackFor } from './library-sync.mts';
 const localId = (id: unknown) =>
   Number.isInteger(id) && Number(id) > 0 && Number(id) < 1e9 ? String(id) : '';
 const mbid = (id: unknown) =>
@@ -46,6 +52,7 @@ function release(value: unknown, artist: Music) {
   const date = text(r.releaseDate);
   const music: Music = {
     kind: 'album',
+    ...catalogInfo(r),
     title: text(r.title),
     id,
     artistId: artist.id,
@@ -55,6 +62,9 @@ function release(value: unknown, artist: Music) {
       ? r.secondaryTypes.map(text).filter(Boolean)
       : undefined,
     artist: artist.title,
+    releaseDate: /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(date)
+      ? date.slice(0, 10)
+      : undefined,
     year: year(Number(date.slice(0, 4))),
     detail: text(r.disambiguation),
     type: text(r.albumType),
@@ -69,6 +79,7 @@ function artistRow(r: Record<string, unknown>) {
   const music: Music = {
     kind: 'artist',
     id,
+    ...catalogInfo(r),
     title: text(r.artistName),
     localId: id,
     type: text(r.artistType),
@@ -160,7 +171,9 @@ export function lidarrCatalog(read: Read, onRefresh?: () => void) {
           shelf(
             'Artists',
             list
-              .filter((r) => matches(r.music.title))
+              .filter(
+                (r) => matches(r.music.title) || r.music.aliases?.some(matches),
+              )
               .slice(0, 60)
               .map((r) => r.music),
           ),
@@ -233,8 +246,18 @@ export function lidarrCatalog(read: Read, onRefresh?: () => void) {
     if (local) return library.browse('', local.music.id);
     return lookupArtist(read, artist);
   }
-  function check(item: Music, profile?: number) {
-    return albumStatus(read, item, known(item.artistMbid)?.profile ?? profile);
+  async function check(item: Music, profile?: number) {
+    const selected = known(item.artistMbid)?.profile ?? profile;
+    if (!item.localId && item.artistMbid && item.mbid) {
+      try {
+        const { fresh, release } = await refreshSelection(read, item);
+        return albumStatus(read, fresh, selected, release);
+      } catch {
+        // Browsing remains possible if no single remote edition was selected.
+        // Submission still revalidates the entire selection independently.
+      }
+    }
+    return albumStatus(read, item, selected);
   }
   return {
     library,
@@ -243,6 +266,45 @@ export function lidarrCatalog(read: Read, onRefresh?: () => void) {
     match: (group: string, artist: string) =>
       matchReleaseGroup(read, group, artist),
     discography,
+    related(artist: Music, rows: Shelf[]) {
+      if (Date.now() >= until || !artist.mbid) return [];
+      const tags = new Set(
+        [
+          ...(known(artist.mbid)?.music.genres ?? artist.genres ?? []),
+          ...rows.flatMap((s) => s.items.flatMap((i) => i.genres ?? [])),
+        ].map((t) => t.toLowerCase()),
+      );
+      if (!tags.size) return [];
+      const scores = [...byIdentity.values()]
+        .filter((r) => r.music.mbid !== artist.mbid)
+        .map((r) => ({
+          r,
+          score:
+            r.music.genres?.filter((g) => tags.has(g.toLowerCase())).length ??
+            0,
+        }))
+        .filter((r) => r.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 16);
+      return [
+        shelf(
+          'Related artists',
+          scores.map((s) => s.r.music),
+        ),
+        shelf(
+          'Similar albums',
+          scores.flatMap((s) => (s.r.last ? [s.r.last.music] : [])),
+        ),
+      ].filter((s) => s.items.length);
+    },
+    async artistById(id: string) {
+      const entries = rows(await read('artist/lookup', { term: 'mbid:' + id }));
+      if (entries.length !== 1) throw new ApiError(404, 'Artist unavailable.');
+      const artist = artistRow(entries[0]).music;
+      if (!artist.title || artist.mbid !== id)
+        throw new ApiError(404, 'Artist unavailable.');
+      return { ...artist, id, art: undefined };
+    },
     check,
   };
 }
@@ -265,6 +327,9 @@ export function registerDiscover(
   lidarr?: ReturnType<typeof lidarrCatalog>,
   configuredProfile?: () => number | undefined,
   controls?: {
+    catalogArt?: ReturnType<
+      typeof import('./catalog-art.mts').registerCatalogArt
+    >;
     db: DatabaseSync;
     options: () => Preferences;
     scope: () => string | undefined;
@@ -279,6 +344,10 @@ export function registerDiscover(
   }
   // Hide only confirmed matches on home shelves. Leave explicit searches and
   // artist discographies intact, including during a library outage.
+  const evidence = new Map<
+    string,
+    { state: Music['availability']; until: number }
+  >();
   const available = new Map<string, number>();
   function home(data: Shelf[]) {
     const scope = controls?.scope();
@@ -368,10 +437,13 @@ export function registerDiscover(
           return { shelves: local, limited: true, lookupUnavailable: true };
         }
       }
-      if (artist && mbid(artist.id)) {
-        const shelves = await lidarr.discography(artist);
+      if (artist) {
+        const current = lidarr;
+        const shelves = mbid(artist.id)
+          ? await current.discography(artist)
+          : await source.browse('', artist.id);
         return {
-          shelves,
+          shelves: [...shelves, ...current.related(artist, shelves)],
           limited: !shelves.some((s) => s.title === 'Discography'),
         };
       }
@@ -433,10 +505,13 @@ export function registerDiscover(
       authorize(req);
       if (!libraries.includes(library))
         throw new ApiError(409, 'Library changed. Refresh Discover.');
-      const shelves = (
+      const visible = controls
+        ? filterShelves(controls.db, data, library.name === 'Lidarr')
+        : data;
+      let shelves = (
         !artist && !query.trim() && library.name === 'Lidarr'
-          ? home(data)
-          : data
+          ? home(visible)
+          : visible
       )
         .filter((s) => s.items.length)
         .map((s) =>
@@ -467,16 +542,32 @@ export function registerDiscover(
                   item,
                 );
               }
-              if (!item.art) return item;
+              const fallbackArt = controls?.catalogArt?.fallback(item);
+              if (!item.art)
+                return fallbackArt ? { ...item, fallbackArt } : item;
               const key = library.name + '-' + item.art;
               covers.delete(key);
               covers.set(key, { source: library, id: item.art });
               if (covers.size > 4096)
                 covers.delete(covers.keys().next().value!);
-              return { ...item, art: '/api/v1/art/' + key };
+              return { ...item, fallbackArt, art: '/api/v1/art/' + key };
             }),
           ),
         );
+      const scope = controls?.scope();
+      if (controls && scope && library.name === 'Lidarr') {
+        const who = authorize(req) as User;
+        shelves = annotate(
+          controls.db,
+          scope,
+          shelves,
+          evidence,
+          who.id,
+          !artist && !query,
+          allowed(controls.db, who, 'recent'),
+          allowed(controls.db, who, 'lists'),
+        );
+      }
       return {
         sources: ordered(),
         source: library.name,
@@ -493,10 +584,31 @@ export function registerDiscover(
     if (!valid() || source !== lidarr)
       throw new ApiError(409, 'Library changed. Refresh Discover.');
     // Do not forward upstream art identifiers as image URLs.
+    if (controls) assertAllowed(controls.db, item);
     const result = { ...item, art: undefined };
     remember(albums, albumKey(item.id, group, artist), result);
     return result;
   }
+  app.post('/api/v1/discover/open', async (req) => {
+    const user = authorize(req);
+    const { artist, group } = body(req, 'artist', 'group');
+    if (
+      !artist ||
+      mbid(artist) !== artist ||
+      (group && mbid(group) !== group) ||
+      !lidarr
+    )
+      throw new ApiError(404, 'Music unavailable.');
+    await throttle(req);
+    const client = lidarr;
+    const valid = () => authorize(req).id === user.id && client === lidarr;
+    if (group) return match(group, artist, valid);
+    const result = await bounded(() => client.artistById(artist));
+    if (!valid()) throw new ApiError(409, 'Catalog changed.');
+    if (controls) assertAllowed(controls.db, result);
+    remember(artists, 'Lidarr-' + artist, result);
+    return result;
+  });
   function resolveAlbum({ source, id, group, artist }: Record<string, string>) {
     if (source !== 'Lidarr' || !safeId(id))
       throw new ApiError(400, 'Invalid album selection.');
@@ -506,6 +618,26 @@ export function registerDiscover(
         404,
         'Select the album from a current search or library result.',
       );
+    if (controls) assertAllowed(controls.db, selected);
+    return selected;
+  }
+  function resolveArtist({
+    source,
+    id,
+    artist,
+    group,
+  }: Record<string, string>) {
+    const selected = artists.get('Lidarr-' + id);
+    if (
+      source !== 'Lidarr' ||
+      group ||
+      !safeId(id) ||
+      !selected ||
+      !mbid(artist) ||
+      selected.mbid !== artist
+    )
+      throw new ApiError(404, 'Select a current artist from Lidarr.');
+    if (controls) assertAllowed(controls.db, selected);
     return selected;
   }
   app.post(
@@ -526,11 +658,38 @@ export function registerDiscover(
         };
       await throttle(req);
       const profile = configuredProfile?.();
-      const status = await bounded(() => source.check(selected, profile));
+      const status = await bounded(async () => {
+        const evidence = await source.check(selected, profile);
+        authorize(req);
+        if (!controls || source !== lidarr || profile !== configuredProfile?.())
+          return evidence;
+        assertAllowed(controls.db, selected);
+        const playback = await playbackFor(
+          controls.db,
+          selected,
+          evidence,
+          authorize(req).id,
+        );
+        assertAllowed(controls.db, selected);
+        return playback ? { ...evidence, playback } : evidence;
+      });
       authorize(req);
       if (source !== lidarr || profile !== configuredProfile?.())
         throw new ApiError(409, 'Configuration changed. Check again.');
       if (selected.mbid) {
+        if (status.state !== 'unknown')
+          evidence.set(selected.mbid, {
+            state:
+              status.state === 'imported'
+                ? 'Imported'
+                : status.state === 'partial'
+                  ? 'Partial'
+                  : 'Missing',
+            until: Date.now() + 300000,
+          });
+        else evidence.delete(selected.mbid);
+        if (evidence.size > 4096)
+          evidence.delete(evidence.keys().next().value!);
         available.set(
           selected.mbid,
           (status.state === 'imported' ? 1 : -1) * (Date.now() + 300000),
@@ -564,12 +723,18 @@ export function registerDiscover(
     { type: string; value: Buffer; until: number }
   >();
   let generation = 0;
-  function clearCache() {
-    generation++;
-    thumbnails.clear();
-    available.clear();
-    images.clear();
-    cache.clear();
+  function clearCache(part?: 'images' | 'feeds') {
+    if (part !== 'feeds') {
+      generation++;
+      controls?.catalogArt?.clear();
+      thumbnails.clear();
+      images.clear();
+    }
+    if (part !== 'images') {
+      available.clear();
+      evidence.clear();
+      cache.clear();
+    }
   }
   const queue: Array<() => void> = [];
   let running = 0;
@@ -627,6 +792,7 @@ export function registerDiscover(
     ].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
     sources = libraries.map((l) => l.name);
     lastRead.delete(name);
+    controls?.catalogArt?.revoke();
     clearCache();
     covers.clear();
     artists.clear();
@@ -640,12 +806,13 @@ export function registerDiscover(
     clearCache,
     statistics: () => ({
       sources: [...sources],
-      images: thumbnails.size,
+      images: thumbnails.size + (controls?.catalogArt?.size() ?? 0),
       feeds: cache.size,
     }),
     replaceCatalog,
     removeLibrary: (name: Source) => changeLibrary(name),
     replaceLibrary: (library: Library) => changeLibrary(library.name, library),
+    resolveArtist,
     resolveAlbum,
     match,
     bounded,

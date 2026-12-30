@@ -10,6 +10,10 @@
 !public/THIRD_PARTY_NOTICES.md
 !public/concert.webp
 !public/push.js
+!public/app.webmanifest
+!public/icon.svg
+!public/icon-192.png
+!public/icon-512.png
 !web/**/*.tsx
 !web/**/*.mts
 !web/**/*.css

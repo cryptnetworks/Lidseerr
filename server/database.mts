@@ -152,12 +152,30 @@ function createManagedConnections(db: DatabaseSync) {
   `);
 }
 
-export const currentSchema = 9;
+import { createMemberMail } from './member-schema.mts';
+import { createJobControls } from './jobs.mts';
+import { createProfiles } from './profile.mts';
+import { createAccess } from './access.mts';
+import { createLibrarySync } from './library-sync.mts';
+import { createLists } from './lists.mts';
+import { createRequestExtensions } from './request-extensions.mts';
+export const currentSchema = 10;
+function upgradeTen(db: DatabaseSync) {
+  createAccess(db);
+  createJobControls(db);
+  createProfiles(db);
+  createRequestExtensions(db);
+  createLists(db);
+  createMemberMail(db);
+  createLibrarySync(db);
+  db.exec('PRAGMA user_version=10');
+}
 
 function upgradeSearchAndConnections(db: DatabaseSync) {
   db.exec(`ALTER TABLE metadata_settings ADD COLUMN search INTEGER NOT NULL DEFAULT 0 CHECK(search IN (0,1));
     ALTER TABLE managed_connections ADD COLUMN publicHost TEXT NOT NULL DEFAULT '' CHECK(publicHost='' OR allowHttp=0);
-    PRAGMA user_version=${currentSchema};`);
+    PRAGMA user_version=9;`);
+  upgradeTen(db);
 }
 
 export function migrate(db: DatabaseSync, initialize = false) {
@@ -167,6 +185,7 @@ export function migrate(db: DatabaseSync, initialize = false) {
   transaction(db, () => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
     if (version === currentSchema) return;
+    if (version === 9) return upgradeTen(db);
     if (version === 7) createManagedConnections(db);
     if (version === 7 || version === 8) return upgradeSearchAndConnections(db);
     if (

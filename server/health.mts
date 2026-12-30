@@ -1,3 +1,4 @@
+import { revokeLibrarySync } from './library-sync.mts';
 import { jobCounts } from './jobs.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -60,7 +61,8 @@ async function probe(
   if (!libraries.length) throw Error('Missing libraries');
   const id = selected?.library || client.defaultId;
   if (id) {
-    if (!libraries.some((c) => c.id === id)) throw Error('Missing selection');
+    if (!id.split(',').every((part) => libraries.some((c) => c.id === part)))
+      throw Error('Missing selection');
     library = client.connect(id);
     await library.browse('', '');
   }
@@ -124,6 +126,31 @@ export function registerHealth(
     };
   }
   const route = '/api/v1/integrations';
+  app.get(route + '/readiness', async (req) => {
+    authorize(req, 'staff');
+    const state = snapshot(false);
+    const lidarr = state.services.find((s) => s.name === 'Lidarr');
+    return {
+      catalog:
+        !!lidarr?.active &&
+        lidarr.healthy !== false &&
+        !!(lidarr.checked || lidarr.catalog),
+      review: !!db
+        .prepare("SELECT 1 FROM users WHERE enabled=1 AND role='admin'")
+        .get(),
+      configured: !!setup.submissionConfig(),
+      ready: state.ready,
+      writes: state.writes,
+      checked: state.progress.checked,
+      imported: Number(
+        db
+          .prepare(
+            "SELECT count(*) AS total FROM request_progress p JOIN request_context c ON c.requestId=p.requestId WHERE c.scope=? AND p.library='imported' AND p.failed=0",
+          )
+          .get(setup.scope('Lidarr') ?? null)?.total,
+      ),
+    };
+  });
   app.get(route, async (req) =>
     snapshot(authorize(req, 'staff').role === 'admin'),
   );
@@ -193,6 +220,7 @@ export function registerHealth(
               throw stale();
             if (staged) {
               if (!staged.unchanged()) throw Error();
+              revokeLibrarySync(db, name);
               if (
                 name === 'Lidarr' &&
                 db

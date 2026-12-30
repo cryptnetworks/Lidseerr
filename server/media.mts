@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Source, Music, Shelf } from '../shared/contracts.mts';
+import { maxShares } from '../shared/library-sync.mts';
+import { mediaScanner } from './catalog-scan.mts';
 import {
   canonicalNamedAddress,
   serviceDestination,
@@ -145,6 +147,47 @@ function libraryId(name: Provider, id: unknown) {
       : '';
   return id === 'account' ? id : '';
 }
+
+function sections(name: Provider, raw: string) {
+  const ids = raw.split(',').map((id) => libraryId(name, id));
+  if (
+    ids.length > maxShares ||
+    ids.some((id) => !id) ||
+    new Set(ids).size !== ids.length
+  )
+    throw Error('Invalid music library selection.');
+  return ids.sort();
+}
+
+// Item identifiers are global within a media server. Interleave sections
+// so a busy first section cannot crowd all other music out of the feed.
+function combined(name: Provider, libraries: Library[]): Library {
+  return {
+    name,
+    image: libraries[0].image,
+    async browse(query, artist) {
+      const responses: Shelf[][] = [];
+      // Bound parallel calls for servers hosting many small libraries.
+      for (let i = 0; i < libraries.length; i += 2)
+        responses.push(
+          ...(await Promise.all(
+            libraries.slice(i, i + 2).map((l) => l.browse(query, artist)),
+          )),
+        );
+      return responses[0].map(({ title }, index) => {
+        const found = new Map<string, Music>();
+        const max = artist ? 200 : 40;
+        for (let i = 0; i < max && found.size < max; i++) {
+          for (const result of responses) {
+            const entry = result[index]?.items[i];
+            if (entry && !found.has(entry.id)) found.set(entry.id, entry);
+          }
+        }
+        return shelf(title, [...found.values()].slice(0, max));
+      });
+    },
+  };
+}
 export function mediaLibrary(
   name: Provider,
   address: string,
@@ -154,6 +197,13 @@ export function mediaLibrary(
   timeout?: () => number,
   publicHost = '',
 ): Library {
+  if (section.includes(','))
+    return combined(
+      name,
+      sections(name, section).map((id) =>
+        mediaLibrary(name, address, key, id, http, timeout, publicHost),
+      ),
+    );
   const { get, send, nav } = client(
     name,
     address,
@@ -190,7 +240,12 @@ export function mediaLibrary(
         return rows(data.Metadata ?? (data.size === 0 ? [] : undefined));
       };
       albums = (await list('9'))
-        .filter((r) => r.type === 'album')
+        .filter(
+          (r) =>
+            r.type === 'album' &&
+            (r.librarySectionID == null ||
+              String(r.librarySectionID) === section),
+        )
         .map((r) =>
           album(
             r.ratingKey,
@@ -203,7 +258,12 @@ export function mediaLibrary(
         );
       if (query)
         artists = (await list('8'))
-          .filter((r) => r.type === 'artist')
+          .filter(
+            (r) =>
+              r.type === 'artist' &&
+              (r.librarySectionID == null ||
+                String(r.librarySectionID) === section),
+          )
           .map((r) => musician(r.ratingKey, r.title, r.ratingKey));
     } else if (name === 'Jellyfin') {
       const args = {
@@ -318,6 +378,7 @@ export type MediaCandidate = {
   defaultId: string;
   inspect: () => Promise<{ version: string; libraries: Choice[] }>;
   connect: (id: string) => Library;
+  scanner?: ReturnType<typeof mediaScanner>;
 };
 
 function versionNumber(raw: unknown) {
@@ -362,8 +423,8 @@ export function candidate(
       if (
         typeof label !== 'string' ||
         label.length > 128 ||
-        label.includes(key) ||
-        id.includes(key) ||
+        label.toLowerCase().includes(key.toLowerCase()) ||
+        id.toLowerCase().includes(key.toLowerCase()) ||
         /[\\/\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label) ||
         /[a-f0-9]{32}|(?:api[ _-]?key|token|password)\s*[:=]/i.test(label)
       )
@@ -374,9 +435,11 @@ export function candidate(
       libraries.push({ id, name: title });
     }
     let version: string;
+    let server = '';
     if (name === 'Plex') {
       const identity = fields((await get('identity', {})).MediaContainer);
       if (!safeId(identity.machineIdentifier)) throw Error();
+      server = safeId(identity.machineIdentifier);
       version = versionNumber(identity.version);
       const sectionList = fields(
         (await get('library/sections', {})).MediaContainer,
@@ -394,6 +457,7 @@ export function candidate(
       )
         throw Error();
       version = versionNumber(info.Version);
+      server = safeId(info.Id);
       for (const row of rows((await get('Library/MediaFolders', {})).Items)) {
         if (text(row.CollectionType).toLowerCase() === 'music')
           add(row.Id, row.Name);
@@ -415,15 +479,19 @@ export function candidate(
         add('account', 'All music available to this Navidrome account');
     }
     libraries.sort((a, b) => a.id.localeCompare(b.id));
-    return { version, libraries };
+    if (server && server.toLowerCase().includes(key.toLowerCase()))
+      throw Error();
+    return { version, libraries, server };
   }
   return {
     name,
     scope,
     defaultId,
+    scanner: mediaScanner(name, get, inspect, key),
     async inspect() {
       try {
-        return await inspect();
+        const { version, libraries } = await inspect();
+        return { version, libraries };
       } catch (error) {
         if (error instanceof ServiceDnsError) throw error;
       }
@@ -431,8 +499,8 @@ export function candidate(
       throw Error('Could not inspect ' + name + ' music libraries.');
     },
     connect(id) {
-      const selected = libraryId(name, id);
-      if (!selected || (defaultId && defaultId !== selected))
+      const selected = sections(name, id).join(',');
+      if (defaultId && defaultId !== selected)
         throw Error('Invalid music library selection.');
       return mediaLibrary(name, url, key, selected, http, timeout, publicHost);
     },

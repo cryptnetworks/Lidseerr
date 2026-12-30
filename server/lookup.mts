@@ -64,6 +64,7 @@ function labels(value: unknown) {
 
 // Only construct identifiers understood by the same-origin Lidarr artwork
 // reader. Never pass through remoteCover, remotePoster, URLs or filesystem paths.
+import { catalogInfo } from './catalog-info.mts';
 function metadata(row: Row, kind: Music['kind']): Music {
   const album = kind === 'album';
   const id = identity(album ? row.foreignAlbumId : row.foreignArtistId);
@@ -85,6 +86,7 @@ function metadata(row: Row, kind: Music['kind']): Music {
     kind,
     id,
     mbid: id,
+    ...catalogInfo(row),
     title,
     localId,
     art: key && localId ? key + '-' + localId : undefined,
@@ -111,6 +113,9 @@ function album(row: Row, localArtist?: Music): Music {
     artist: artist.title,
     artistId: artist.mbid,
     artistMbid: artist.mbid,
+    releaseDate: /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(date)
+      ? date.slice(0, 10)
+      : undefined,
     year: /^\d{4}(?:-|$)/.test(date)
       ? year(Number(date.slice(0, 4)))
       : undefined,

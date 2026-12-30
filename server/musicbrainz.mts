@@ -52,7 +52,7 @@ export function mbid(raw: unknown) {
     : undefined;
 }
 
-function parseResults(data: unknown, kind: Resource, owner = ''): Music[] {
+function parseResults(data: unknown, kind: Resource, owner = '') {
   const artist = kind === 'artist';
   const records = rows(fields(data)[artist ? 'artists' : 'release-groups']);
   if (records.length > (owner ? 100 : 25)) throw Error('Invalid result count.');
@@ -75,6 +75,16 @@ function parseResults(data: unknown, kind: Resource, owner = ''): Music[] {
         mbid: id,
         title,
         type: plain(row.type),
+        ...(plain(row.country) ? { country: plain(row.country) } : {}),
+        ...(Array.isArray(row.aliases) &&
+        row.aliases.some((a) => plain(a?.name))
+          ? {
+              aliases: row.aliases
+                .map((a) => plain(a?.name))
+                .filter(Boolean)
+                .slice(0, 8),
+            }
+          : {}),
         detail,
       });
       continue;
@@ -84,9 +94,34 @@ function parseResults(data: unknown, kind: Resource, owner = ''): Music[] {
     if (
       !['Album', 'EP'].includes(type) ||
       !Array.isArray(credits) ||
-      credits.length !== 1
+      !credits.length ||
+      credits.length > 8
     )
       continue;
+    if (credits.length > 1) {
+      // Joint credits are deliberately display-only. Do not remember a
+      // single artist as the owner of the release group for submission.
+      const ids = credits.map((c) => mbid(c?.artist?.id));
+      const names = credits.map((c) => plain(c?.artist?.name));
+      if (
+        !ids.includes(id) &&
+        ids.every(Boolean) &&
+        names.every(Boolean) &&
+        new Set(ids).size === ids.length &&
+        (!owner || ids.includes(owner))
+      )
+        found.set(id, {
+          kind: 'album',
+          id,
+          mbid: id,
+          title,
+          type,
+          detail,
+          artist: names.join(' & '),
+          credits: names,
+        });
+      continue;
+    }
     const credit = credits[0]?.artist;
     const artistId = mbid(credit?.id);
     const name = plain(credit?.name);
@@ -107,7 +142,13 @@ function parseResults(data: unknown, kind: Resource, owner = ''): Music[] {
         : undefined,
     });
   }
-  return [...found.values()].filter((item) => !!item);
+  const total =
+    fields(data)[artist ? 'count' : owner ? 'release-group-count' : 'count'];
+  return {
+    items: [...found.values()].filter((item) => !!item),
+    count: records.length,
+    total: Number.isSafeInteger(total) ? Number(total) : undefined,
+  };
 }
 
 export function musicBrainz({
@@ -178,7 +219,7 @@ export function musicBrainz({
     return { load, clear: () => cache.clear() };
   }
   const details = resource<string>(65536, 3600000, 128);
-  const results = resource<Music[]>(524288, 60000, 64);
+  const results = resource<ReturnType<typeof parseResults>>(524288, 60000, 64);
   function read(
     kind: Resource,
     raw: string | undefined,
@@ -202,13 +243,15 @@ export function musicBrainz({
     artist: string,
     revision: number,
     valid: () => boolean,
-  ): Promise<Shelf[] | undefined> {
+    page = 0,
+  ): Promise<{ shelves: Shelf[]; more?: boolean } | undefined> {
     function load(kind: Resource, params: Record<string, string>) {
       const path =
         kind +
         '?' +
         new URLSearchParams({
           ...params,
+          ...(page ? { offset: String(page * (artist ? 100 : 25)) } : {}),
           limit: artist ? '100' : '25',
           fmt: 'json',
         });
@@ -223,12 +266,18 @@ export function musicBrainz({
         type: 'album|ep',
       });
       if (!albums) return;
-      return [
-        shelf(
-          'Albums and EPs',
-          albums.sort((a, b) => (b.year ?? 0) - (a.year ?? 0)),
-        ),
-      ];
+      return {
+        more:
+          page < 19 &&
+          ((albums.total ?? 0) > (page + 1) * 100 ||
+            (!albums.total && albums.count === 100)),
+        shelves: [
+          shelf(
+            'Albums and EPs',
+            albums.items.sort((a, b) => (b.year ?? 0) - (a.year ?? 0)),
+          ),
+        ],
+      };
     }
     // Literal Lucene phrase: field names and boolean operators are fixed.
     const literal = '"' + term.replace(/["\\]/g, '\\$&') + '"';
@@ -242,7 +291,14 @@ export function musicBrainz({
       }),
     ]);
     if (!artists || !albums) return;
-    return [shelf('Artists', artists), shelf('Albums', albums)];
+    return {
+      more:
+        page < 19 &&
+        [artists, albums].some((v) =>
+          v.total !== undefined ? v.total > (page + 1) * 25 : v.count === 25,
+        ),
+      shelves: [shelf('Artists', artists.items), shelf('Albums', albums.items)],
+    };
   }
   return {
     read,

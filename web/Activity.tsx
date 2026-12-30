@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowPathIcon,
   ChevronLeftIcon,
@@ -14,6 +14,7 @@ import {
 import type { Session } from '../shared/contracts.mts';
 import { Button, LoadingSpinner, Timestamp } from './components/Controls.tsx';
 import { usePanel } from './Panel.tsx';
+import { request } from './api.mts';
 import './activity.css';
 
 const groups = {
@@ -30,9 +31,21 @@ type Entry = {
   action: string;
   outcome: string;
   category: keyof typeof groups | 'other';
+  severity: 'info' | 'warning' | 'error';
 };
 type Result = { items: Entry[]; next: string };
 const labels: Record<string, string> = {
+  'request-preset': 'Request preset changed',
+  'request-options': 'Request options changed',
+  'maintenance-run': 'Housekeeping queued',
+  'maintenance-cancel': 'Housekeeping cancelled',
+  'maintenance-schedule': 'Housekeeping schedule changed',
+  'release-check': 'Release check',
+  'request-transfer': 'Request transferred',
+  'request-scheduled': 'Request scheduled',
+  'request-retry': 'Delivery retried',
+  'request-on-behalf': 'Request on behalf of member',
+  permissions: 'Permissions changed',
   join: 'Account created',
   invite: 'Invitation issued',
   revoke: 'Invitation revoked',
@@ -67,29 +80,14 @@ function action(value: string) {
 function row(entry: Entry, index: number) {
   const Icon =
     entry.category === 'other' ? ClockIcon : groups[entry.category].icon;
-  const status = [
-    'failed',
-    'unavailable',
-    'hold',
-    'conflict',
-    'review',
-    'stale',
-    'busy',
-    'unknown',
-    'partial',
-    'missing',
-    'unmatched',
-    'similarity',
-    'path',
-    'multiple',
-    'metadata',
-  ].includes(entry.outcome)
-    ? 'attention'
-    : ['success', 'imported', 'complete', 'finished', 'submitted'].includes(
-          entry.outcome,
-        )
-      ? 'positive'
-      : 'neutral';
+  const status =
+    entry.severity !== 'info'
+      ? 'attention'
+      : ['success', 'imported', 'complete', 'finished', 'submitted'].includes(
+            entry.outcome,
+          )
+        ? 'positive'
+        : 'neutral';
   return (
     <li key={index}>
       <div className="audit-event">
@@ -105,29 +103,95 @@ function row(entry: Entry, index: number) {
         <span>By </span>
         {entry.actor}
       </span>
-      <span className={'audit-outcome ' + status}>{entry.outcome}</span>
+      <span className={'audit-outcome ' + status}>
+        {entry.severity} · {entry.outcome}
+      </span>
       <Timestamp value={entry.time} />
     </li>
   );
 }
-const blank = { category: '', actor: '', request: '', before: '' };
+const blank = {
+  category: '',
+  actor: '',
+  request: '',
+  before: '',
+  query: '',
+  severity: '',
+};
 const initial = { filter: blank, history: [] as string[] };
 export function Activity({ session }: { session: Session }) {
   const [{ filter, history }, set] = useState(initial);
+  const [live, stream] = useState(false);
+  const [exporting, download] = useState(false);
+  const [message, notify] = useState('');
   const { data, feedback, error, busy } = usePanel<Result>(
     session,
     'events/filter',
     { body: filter },
   );
   const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!live || history.length || error || busy) return;
+    // Filter requests count as session activity. Require actual interaction
+    // before refreshing the first page of a visible tab.
+    let interacted = false;
+    function active() {
+      interacted = true;
+    }
+    const events = ['pointerdown', 'keydown', 'scroll'];
+    for (const name of events) window.addEventListener(name, active);
+    const timer = setInterval(() => {
+      const refresh = interacted && !document.hidden;
+      interacted = false;
+      if (!refresh) return;
+      set((prior) => ({ ...prior, filter: { ...prior.filter } }));
+    }, 30000);
+    return () => {
+      clearInterval(timer);
+      for (const name of events) window.removeEventListener(name, active);
+    };
+  }, [live, history.length, busy, error]);
+  async function exportFile() {
+    download(true);
+    notify('');
+    try {
+      const result = await request<{ events: unknown[]; truncated: boolean }>(
+        'events/export',
+        session,
+        { ...filter, before: '' },
+      );
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(result, null, 2)], {
+          type: 'application/json',
+        }),
+      );
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'lidseerr-diagnostics.json';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      notify(
+        result.truncated
+          ? 'Exported the latest 250 matching events.'
+          : 'Exported ' + result.events.length + ' matching events.',
+      );
+    } catch {
+      notify('Could not export these events. Refresh and try again.');
+    } finally {
+      download(false);
+    }
+  }
   const active = [
     filter.category && groups[filter.category as keyof typeof groups].name,
     filter.actor,
     filter.request && 'Request #' + filter.request,
+    filter.query,
+    filter.severity,
   ]
     .filter(Boolean)
     .join(' · ');
   function move(older: boolean) {
+    stream(false);
     set({
       filter: { ...filter, before: older ? data!.next : history.at(-1)! },
       history: older ? [...history, filter.before] : history.slice(0, -1),
@@ -148,6 +212,26 @@ export function Activity({ session }: { session: Session }) {
         </Button>
       </div>
       <p>Audit history covers 90 days. Automated checks cover 30 days.</p>
+      <div className="setting-cache">
+        <Button
+          aria-pressed={live}
+          disabled={!!history.length}
+          onClick={() => stream(!live)}
+        >
+          {live ? 'Pause live updates' : 'Resume live updates'}
+        </Button>
+        <Button
+          disabled={busy || !!error || exporting || !data?.items.length}
+          onClick={() => void exportFile()}
+        >
+          Export redacted JSON
+        </Button>
+      </div>
+      <p className="hint">
+        Exports include up to 250 matching events without names, identifiers or
+        search terms.
+      </p>
+      {message && <p role="status">{message}</p>}
       <form
         className="audit-filters"
         onSubmit={(event) => {
@@ -158,6 +242,8 @@ export function Activity({ session }: { session: Session }) {
               category: String(values.get('category')),
               actor: String(values.get('actor')).trim(),
               request: String(values.get('request')).trim(),
+              query: String(values.get('query')).trim(),
+              severity: String(values.get('severity')),
               before: '',
             },
             history: [],
@@ -165,6 +251,25 @@ export function Activity({ session }: { session: Session }) {
         }}
         onReset={() => set({ ...initial, filter: { ...blank } })}
       >
+        <label>
+          Event or outcome
+          <input
+            name="query"
+            type="search"
+            autoComplete="off"
+            maxLength={64}
+            placeholder="Approved, scan, failed…"
+          />
+        </label>
+        <label>
+          Severity
+          <select name="severity">
+            <option value="">All levels</option>
+            <option value="info">Info</option>
+            <option value="warning">Warning</option>
+            <option value="error">Error</option>
+          </select>
+        </label>
         <label>
           Category
           <select name="category">

@@ -9,6 +9,7 @@ import type {
   User,
 } from '../shared/contracts.mts';
 import { albumStatus } from './album-status.mts';
+import { recordTransfer, transferEstimate } from './request-extensions.mts';
 import { ApiError, body } from './auth.mts';
 import { digest, transaction } from './database.mts';
 import { fields, rows } from './media.mts';
@@ -33,6 +34,8 @@ type Snapshot = {
   revision: number;
   localId: number | null;
   receiptId: number | null;
+  requiredEdition: string | null;
+  expectedTracks: number | null;
 };
 type Previous = {
   attempted: number;
@@ -55,6 +58,7 @@ type Observation = {
   hold?: Hold;
   confirmed?: boolean;
   incomplete?: boolean;
+  transfer?: ReturnType<typeof transferEstimate>;
 };
 function previous(db: DatabaseSync, id: number) {
   return db
@@ -134,9 +138,11 @@ function target(db: DatabaseSync, id: number) {
   return db
     .prepare(
       `SELECT r.id,r.processing,r.releaseGroup AS groupId,s.artistMbid AS artist,s.lidarrAlbumId AS localId,
-    c.scope,c.revision,step.albumId AS receiptId
+    c.scope,c.revision,step.albumId AS receiptId,
+    o.release AS requiredEdition,o.expected AS expectedTracks
     FROM requests r JOIN album_snapshots s ON r.snapshotId=s.id AND s.releaseGroup=r.releaseGroup
     JOIN request_context c ON c.requestId=r.id
+    LEFT JOIN request_options o ON o.requestId=r.id AND o.requireEdition=1
     LEFT JOIN submission_steps step ON r.id=step.requestId AND step.step='command'
     WHERE r.id=? AND r.decision='approved' AND r.processing IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM jobs WHERE kind='submit' AND requestId=r.id AND state='leased')`,
@@ -188,6 +194,27 @@ async function observe(
     ...(albumId ? { localId: String(albumId) } : {}),
   });
   const prior = p?.download ?? null;
+  if (
+    album &&
+    item.requiredEdition &&
+    (status.releaseMbid !== item.requiredEdition ||
+      status.expected !== item.expectedTracks)
+  ) {
+    // Never convert a different monitored edition into a completed strict
+    // request. Preserve any existing import hold until a verified match.
+    requireEvidence(!p?.holdKey && !finished);
+    return {
+      albumId,
+      status: {
+        state: 'unknown',
+        profile: 'unknown',
+        reason: 'ambiguous',
+        tracks: [],
+      },
+      state: 'review',
+      download: prior,
+    };
+  }
   if (finished) {
     requireEvidence(status.state !== 'unknown');
     return { albumId, status, state: 'finished', download: prior };
@@ -289,7 +316,13 @@ async function observe(
     state = 'processing';
   else if (row || item.processing === 'review') state = 'review';
   else if (item.processing === 'queued') state = 'checking';
-  return { albumId, download, state, status };
+  return {
+    albumId,
+    download,
+    state,
+    status,
+    ...(state === 'downloading' && { transfer: transferEstimate(row) }),
+  };
 }
 
 function record(
@@ -300,6 +333,7 @@ function record(
   now: number,
 ) {
   const wasFinished = item.processing === 'finished';
+  recordTransfer(db, item.id, result?.transfer);
   const state =
     result?.state ??
     p?.state ??

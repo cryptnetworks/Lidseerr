@@ -1,3 +1,5 @@
+import { translate as t } from './locale.mts';
+import { MailSettings, PersonalAlerts } from './MemberMail.tsx';
 import { useState } from 'react';
 import {
   ArrowPathIcon,
@@ -18,22 +20,25 @@ export function useInbox(session: Session) {
 }
 type Props = { session: Session; inbox: ReturnType<typeof useInbox> };
 
-const labels = {
-  approved: 'Request approved',
-  declined: 'Request declined',
-  hold: <ImportStatus state="hold" />,
-  finished: 'Album imported',
-  recovered: <ImportStatus state="imported" />,
-};
+function labels() {
+  return {
+    approved: t('Request approved'),
+    declined: t('Request declined'),
+    hold: <ImportStatus state="hold" />,
+    finished: t('Album imported'),
+    recovered: <ImportStatus state="imported" />,
+  };
+}
 
 function Messages({ session, inbox }: Props) {
   const { data, change, busy, error, feedback, reload } = inbox;
+  const status = labels();
   const mark = (id: string) =>
     void change(
       () => request<Inbox>('notifications/read', session, { id }),
       id === 'all'
-        ? 'All notifications marked as read.'
-        : 'Notification marked as read.',
+        ? t('All notifications marked as read.')
+        : t('Notification marked as read.'),
     );
   return (
     <>
@@ -42,8 +47,10 @@ function Messages({ session, inbox }: Props) {
         <>
           <div className="request-summary">
             <div>
-              <p>{data.unread} unread</p>
-              <p>Latest 100 updates for requests you made or follow.</p>
+              <p>
+                {data.unread} {t('unread')}
+              </p>
+              <p>{t('Latest 100 updates for requests you made or follow.')}</p>
             </div>
             {!!data.unread && (
               <Button
@@ -52,40 +59,56 @@ function Messages({ session, inbox }: Props) {
                 onClick={() => mark('all')}
               >
                 <CheckIcon />
-                Mark all as read
+                {t('Mark all as read')}
               </Button>
             )}
             <Button disabled={busy} onClick={reload}>
               <ArrowPathIcon />
-              Refresh
+              {t('Refresh')}
             </Button>
           </div>
           {!data.items.length ? (
             <article className="empty">
               <BellIcon />
-              <h2>No notifications yet</h2>
-              <p>Decisions and import updates will appear here.</p>
+              <h2>{t('No notifications yet')}</h2>
+              <p>{t('Decisions and import updates will appear here.')}</p>
             </article>
           ) : (
-            <ol className="inbox-list" aria-label="Request notifications">
+            <ol className="inbox-list" aria-label={t('Request notifications')}>
               {data.items.map((item) => (
                 <li key={item.id} className={item.read ? '' : 'unread'}>
                   <div>
                     <p>
-                      {!item.read && <small>New · </small>}
-                      {labels[item.event]}
+                      {!item.read && <small>{t('New')} · </small>}
+                      {status[item.event]}
                     </p>
                     <h2>{item.title}</h2>
                     <p>{item.artist}</p>
-                    <Timestamp value={item.time} />
+                    <Timestamp value={item.time} />{' '}
+                    <Button
+                      disabled={busy}
+                      onClick={() =>
+                        void change(async () => {
+                          const { requestId } = await request<{
+                            requestId: number;
+                          }>('notifications/open', session, {
+                            id: String(item.id),
+                          });
+                          location.hash = '#requests/mine/' + requestId;
+                          return data;
+                        })
+                      }
+                    >
+                      {t('View request')}
+                    </Button>
                   </div>
                   {!item.read && (
                     <Button
                       disabled={busy}
-                      aria-label={'Mark as read · ' + item.title}
+                      aria-label={t('Mark as read') + ' · ' + item.title}
                       onClick={() => mark(String(item.id))}
                     >
-                      Mark as read
+                      {t('Mark as read')}
                     </Button>
                   )}
                 </li>
@@ -107,7 +130,7 @@ function Settings({ session }: { session: Session }) {
       {feedback}
       {data && !error && (
         <article>
-          <h2>Import alerts</h2>
+          <h2>{t('Import alerts')}</h2>
           <p>
             Delay notifications until a matching issue persists for the selected
             time. This delay applies to the in-app inbox and every channel
@@ -148,7 +171,7 @@ function Settings({ session }: { session: Session }) {
           >
             <fieldset disabled={busy}>
               <label>
-                Hold delay in minutes
+                {t('Hold delay in minutes')}
                 <input
                   type="number"
                   min={0}
@@ -169,8 +192,8 @@ function Settings({ session }: { session: Session }) {
                       defaultValue={data.enabled ? '1' : '0'}
                       disabled={!data.configured}
                     >
-                      <option value="0">Disabled</option>
-                      <option value="1">Enabled</option>
+                      <option value="0">{t('Disabled')}</option>
+                      <option value="1">{t('Enabled')}</option>
                     </select>
                   </label>
                   <p>
@@ -181,7 +204,7 @@ function Settings({ session }: { session: Session }) {
                 </>
               )}
               <Button type="submit" className="primary">
-                Save notification settings
+                {t('Save notification settings')}
               </Button>
             </fieldset>
           </form>
@@ -190,15 +213,15 @@ function Settings({ session }: { session: Session }) {
               <h3>Operator-managed Discord delivery</h3>
               <dl className="hold-evidence">
                 <div>
-                  <dt>Queued</dt>
+                  <dt>{t('Queued')}</dt>
                   <dd>{data.queued}</dd>
                 </div>
                 <div>
-                  <dt>Failed</dt>
+                  <dt>{t('Failed')}</dt>
                   <dd>{data.failed}</dd>
                 </div>
                 <div>
-                  <dt>Delivery uncertain</dt>
+                  <dt>{t('Delivery uncertain')}</dt>
                   <dd>{data.uncertain}</dd>
                 </div>
               </dl>
@@ -212,27 +235,38 @@ function Settings({ session }: { session: Session }) {
           )}
         </article>
       )}
+      <MailSettings session={session} />
     </>
   );
 }
 
 export function Notifications({ session, inbox }: Props) {
-  const [settings, edit] = useState(false);
+  const [view, edit] = useState(
+    location.hash === '#notifications/personal' ? 'personal' : 'inbox',
+  );
   const admin = session.user.role === 'admin';
   return (
     <div className="request-page">
-      <h1>Notifications</h1>
-      {admin && (
-        <div className="tabs" role="group" aria-label="Notification views">
-          <Button aria-pressed={!settings} onClick={() => edit(false)}>
-            Inbox
+      <h1>{t('Notifications')}</h1>
+      <div className="tabs" role="group" aria-label={t('Notification views')}>
+        <Button aria-pressed={view === 'inbox'} onClick={() => edit('inbox')}>
+          {t('Inbox')}
+        </Button>
+        <Button
+          aria-pressed={view === 'personal'}
+          onClick={() => edit('personal')}
+        >
+          {t('Personal alerts')}
+        </Button>
+        {admin && (
+          <Button aria-pressed={view === 'admin'} onClick={() => edit('admin')}>
+            {t('Alert settings')}
           </Button>
-          <Button aria-pressed={settings} onClick={() => edit(true)}>
-            Alert settings
-          </Button>
-        </div>
-      )}
-      {admin && settings ? (
+        )}
+      </div>
+      {view === 'personal' ? (
+        <PersonalAlerts session={session} />
+      ) : admin && view === 'admin' ? (
         <Settings session={session} />
       ) : (
         <Messages session={session} inbox={inbox} />
@@ -240,5 +274,4 @@ export function Notifications({ session, inbox }: Props) {
     </div>
   );
 }
-
 export { Settings as AlertSettings };

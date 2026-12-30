@@ -26,6 +26,8 @@ import {
   servicePort,
 } from '../shared/service-address.mts';
 import { request } from './api.mts';
+import { maxShares } from '../shared/library-sync.mts';
+import { Readiness } from './Readiness.tsx';
 import {
   address,
   defaults,
@@ -45,9 +47,9 @@ type Check = {
 const description: Record<Source, string> = {
   Lidarr:
     'Set the root folder and profiles for future album requests. Saving defaults won’t change any monitored music.',
-  Plex: 'Pick a Plex music section. Use a token with access only to the music you intend to share.',
+  Plex: 'Choose Plex music sections. Use a token with access only to the music you intend to share.',
   Jellyfin:
-    'Pick a Jellyfin music folder. The server credential needs permission to list media folders.',
+    'Choose Jellyfin music folders. The server credential needs permission to list media folders.',
   Navidrome:
     'Share all music visible to a dedicated Navidrome account. Use a key from Players & API keys.',
 };
@@ -425,7 +427,15 @@ function Service({
               quality: match(data.quality, settings.quality),
               metadata: match(data.metadata, settings.metadata),
             }
-          : { ...empty, library: match(data.libraries, settings.library) },
+          : {
+              ...empty,
+              library: settings.library
+                ? settings.library
+                    .split(',')
+                    .filter((id) => data.libraries.some((c) => c.id === id))
+                    .join(',')
+                : match(data.libraries, ''),
+            },
       );
       setCheck({ ...result, publicHost });
     } catch (e) {
@@ -439,7 +449,8 @@ function Service({
     }
   }
   async function save() {
-    if (!check || busy) return;
+    if (!check || busy || (name !== 'Lidarr' && (!sharing || !values.library)))
+      return;
     working(true);
     warn('');
     try {
@@ -448,6 +459,7 @@ function Service({
         revision: String(check.revision),
         check: check.check,
         ...values,
+        ...(sharing && { share: values.library }),
       });
       reset();
       onSave(result);
@@ -683,13 +695,56 @@ function Service({
             </div>
           ) : (
             <>
-              {field('library', 'Music library', options.libraries)}
+              {options.libraries.length === 1 || name === 'Navidrome' ? (
+                field('library', 'Music library', options.libraries)
+              ) : (
+                <fieldset className="library-selection" disabled={busy}>
+                  <legend>Music libraries</legend>
+                  <p className="hint">
+                    Choose up to {maxShares}. Removing a library clears this
+                    service’s availability scan and player links.
+                  </p>
+                  {options.libraries.map((library) => {
+                    const ids = new Set(
+                      values.library ? values.library.split(',') : [],
+                    );
+                    const checked = ids.has(library.id);
+                    return (
+                      <label key={library.id} className="confirm-sharing">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={!checked && ids.size >= maxShares}
+                          onChange={(e) => {
+                            if (e.target.checked) ids.add(library.id);
+                            else ids.delete(library.id);
+                            allow(false);
+                            setValues({
+                              ...values,
+                              library: [...ids].sort().join(','),
+                            });
+                          }}
+                        />
+                        <span>
+                          {library.name}
+                          {options.libraries.some(
+                            (c) =>
+                              c.name === library.name && c.id !== library.id,
+                          )
+                            ? ' (#' + library.id + ')'
+                            : ''}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </fieldset>
+              )}
               <label className="confirm-sharing">
                 <input
                   type="checkbox"
                   required
                   checked={sharing}
-                  disabled={busy}
+                  disabled={busy || !values.library}
                   onChange={(e) => allow(e.target.checked)}
                 />
                 Share this music with every signed-in Lidseerr user.
@@ -822,6 +877,7 @@ function SetupFlow({ initialSource, session, done, panel }: SetupProps) {
   return (
     <div className="setup">
       <h1>Setup</h1>
+      {state && <Readiness session={session} key={state.revision} />}
       <p>
         Connect your music services. You can skip a service and return here
         later.

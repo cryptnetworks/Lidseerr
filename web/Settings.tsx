@@ -1,3 +1,5 @@
+import { Installation, JobControls } from './Operations.tsx';
+import { LibrarySync } from './LibrarySync.tsx';
 import { useState, type ReactNode } from 'react';
 import {
   ArrowTopRightOnSquareIcon,
@@ -296,7 +298,7 @@ function Form({
             )}
             {number(
               'libraryHours',
-              'Library Sync Interval',
+              'Completed Import Check Interval',
               'Hours between checks on completed imports (1–24).',
               1,
               24,
@@ -381,6 +383,7 @@ function Options({
               <Row name="Setup Wizard">
                 <Button onClick={openSetup}>Open Setup</Button>
               </Row>
+              <Installation session={session} />
             </>
           ) : tab === 'Services' ? (
             <>
@@ -404,7 +407,10 @@ function Options({
           )}
           {tab === 'Jobs & Cache' && (
             <>
+              <JobControls session={session} />
+              <LibrarySync session={session} />
               <h2>Cache</h2>
+              <CacheControls session={session} />
               <Row
                 name="Discover"
                 help="Clear search results, home shelves, cached cover images and notification DNS entries. This leaves live connections and your requests intact."
@@ -510,5 +516,33 @@ export function Settings(props: Props) {
         )}
       </div>
     </div>
+  );
+}
+function CacheControls({ session }: { session: Session }) {
+  type Cache = { name: string; size: number; key: string; ttl: string };
+  const { data, feedback, busy, change } = usePanel<Cache[]>(
+    session,
+    'caches',
+    { poll: true },
+  );
+  return (
+    <>
+      {feedback}
+      {data?.map((c) => (
+        <Row key={c.key} name={c.name} help={c.size + ' entries · ' + c.ttl}>
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void change(
+                () => request<Cache[]>('caches', session, { key: c.key }),
+                c.name + ' cleared.',
+              )
+            }
+          >
+            Clear {c.name.toLowerCase()}
+          </Button>
+        </Row>
+      ))}
+    </>
   );
 }

@@ -7,6 +7,8 @@ import { recordHealth } from './health.mts';
 import { ServiceDnsError } from './service-request.mts';
 import { serviceIdentity } from './remote.mts';
 import { inspectLidarr } from './lidarr-setup.mts';
+import { revokeLibrarySync } from './library-sync.mts';
+import { maxShares, type Player } from '../shared/library-sync.mts';
 import type {
   ConnectionSettings,
   Integration as Lidarr,
@@ -63,13 +65,36 @@ export function setupRegistry(
     const id = c.defaultId || current(c.name)?.library;
     return id ? [c.connect(id)] : [];
   });
+  function share(name: Player) {
+    const client = candidate(name);
+    const row = current(name);
+    const selection = client?.defaultId || row?.library;
+    if (!client?.scanner || !selection) return;
+    return {
+      key: digest(
+        JSON.stringify([
+          client.scope,
+          selection,
+          row?.checked,
+          client.scanner.fingerprint,
+        ]),
+      ),
+      selection,
+      scanner: client.scanner,
+    };
+  }
   function status(): SetupStatus {
     const settings = db.prepare('SELECT * FROM settings WHERE id=1').get()!;
     return {
       revision: Number(settings.revision),
       complete: !!settings.setupComplete,
       services: names.map((name) => {
-        const row = current(name);
+        const removed = db
+          .prepare(
+            "SELECT 1 FROM library_sync WHERE source=? AND issue='removed'",
+          )
+          .get(name);
+        const row = !removed ? current(name) : undefined;
         const selection: Selection = {
           root: '',
           quality: '',
@@ -88,7 +113,7 @@ export function setupRegistry(
           active:
             name === 'Lidarr'
               ? !!lidarr
-              : !!(row || candidate(name)?.defaultId),
+              : !removed && !!(row || candidate(name)?.defaultId),
           verified: row
             ? {
                 version: row.version,
@@ -313,6 +338,7 @@ export function setupRegistry(
         'quality',
         'metadata',
         'library',
+        ...(Object.hasOwn(req.body ?? {}, 'share') ? ['share'] : []),
       );
       const name = nameOf(data.source);
       const { revision, root, quality, metadata, library } = data;
@@ -341,7 +367,7 @@ export function setupRegistry(
         }
         let summary: string, active: Library | undefined;
         if ('folders' in options) {
-          if (library) throw invalid();
+          if (library || data.share !== undefined) throw invalid();
           summary = [
             label(options.folders, root),
             label(options.quality, quality),
@@ -349,7 +375,19 @@ export function setupRegistry(
           ].join(' · ');
         } else {
           if (root || quality || metadata) throw invalid();
-          summary = label(options.libraries, library);
+          const selected = library.split(',');
+          if (
+            selected.length > maxShares ||
+            new Set(selected).size !== selected.length ||
+            selected.slice().sort().join(',') !== library ||
+            (selected.length > 1 &&
+              (name === 'Navidrome' || data.share !== library)) ||
+            (data.share !== undefined && data.share !== library)
+          )
+            throw invalid();
+          summary = selected
+            .map((id) => label(options.libraries, id))
+            .join(' · ');
           try {
             const target = staged?.client ?? candidate(name);
             if (!target || !('connect' in target)) throw invalid();
@@ -423,6 +461,7 @@ export function setupRegistry(
               ).run(Number(root), Number(quality), Number(metadata));
             }
             if (staged) files = staged.persist();
+            if (name !== 'Lidarr') revokeLibrarySync(db, name);
             recordHealth(
               db,
               name,
@@ -485,6 +524,7 @@ export function setupRegistry(
           );
         }
         apply = connections.disconnect(name);
+        if (name !== 'Lidarr') revokeLibrarySync(db, name);
         db.prepare(
           "UPDATE preferences SET defaultSource='',revision=revision+1 WHERE defaultSource=?",
         ).run(name);
@@ -537,6 +577,7 @@ export function setupRegistry(
     submissionConfig,
     status,
     scope,
+    share,
     candidate,
     pending,
   };

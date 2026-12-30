@@ -25,10 +25,12 @@
   border-bottom: 3px solid transparent;
   border-radius: 0;
   padding: 10px 1px;
-  color: #9ca3af;
+  color: #cbd5e1;
   white-space: nowrap;
 }
-.settings-tabs button:hover {
+.settings-tabs button:hover,
+.settings-tabs button[aria-pressed='true']:hover {
+  background: #273449;
   color: #fff;
   border-color: #6b7280;
 }

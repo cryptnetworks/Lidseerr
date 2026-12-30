@@ -64,7 +64,7 @@ function destination(raw: string, base = false) {
   return url;
 }
 
-function mailbox(address: string) {
+export function mailbox(address: string) {
   const [local, domain, extra] = address.split('@');
   check(address.length <= 254 && domain && extra === undefined);
   check(/^[\w+.-]{1,64}$/.test(local) && !/(^\.|\.\.|\.$)/.test(local));
@@ -346,7 +346,7 @@ export function createChannelDNS(options: () => DNSOptions) {
     }
     return address;
   }
-  return { clear, resolve };
+  return { clear, resolve, size: () => cache.size };
 }
 
 async function email(
@@ -385,6 +385,26 @@ async function email(
   } finally {
     transport.close();
   }
+}
+
+// Send one fixed account message through the same DNS and TLS policy as
+// staff alerts. The configured staff recipient is never copied.
+export async function sendAccountMail(
+  settings: Settings,
+  to: string,
+  text: string,
+  dns: ChannelDNS | undefined,
+  valid: () => boolean,
+) {
+  const job = delivery('Email', { ...settings, emailTo: to }, 'test');
+  if (job.kind !== 'mail') throw Error('Invalid mail configuration.');
+  const signal = AbortSignal.timeout(10000);
+  const address = dns
+    ? await dns.resolve(job.settings.smtpHost, signal)
+    : (await lookup(job.settings.smtpHost, signal)).address;
+  signal.throwIfAborted();
+  check(publicIPv4(address) && valid());
+  await email(job.settings, text, signal, address);
 }
 
 export async function sendChannel(

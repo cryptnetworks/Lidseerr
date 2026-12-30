@@ -1,3 +1,4 @@
+import { removeParity } from '../tools/schema-fixture.mts';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -469,11 +470,14 @@ test('rejects ambiguous URLs and invalid or embedded secrets with a fixed diagno
 
 test('the v8 migration keeps the original private credential path and defaults to no public consent', (t) => {
   const { db, folder, files, load } = fixture(t);
-  db.exec(`
+  db.exec(
+    removeParity +
+      `
     ALTER TABLE managed_connections DROP COLUMN publicHost;
     ALTER TABLE metadata_settings DROP COLUMN search;
     PRAGMA user_version=8;
-  `);
+  `,
+  );
   // Construct the v8 file independently of the current persistence code.
   const credential = 'a'.repeat(64);
   const url = 'http://lidarr:8686/';
@@ -488,7 +492,7 @@ test('the v8 migration keeps the original private credential path and defaults t
     credential,
   );
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 9);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 10);
   assert.equal(
     db.prepare('SELECT publicHost FROM managed_connections').get()?.publicHost,
     '',

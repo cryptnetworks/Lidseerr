@@ -15,8 +15,13 @@ export type Card = {
 };
 
 export type Role = 'admin' | 'moderator' | 'listener';
-export type User = { username: string; role: Role; id: number };
+export type User = import('./access.mts').Overrides & {
+  username: string;
+  role: Role;
+  id: number;
+};
 export type Session = {
+  profile?: import('./profile.mts').Profile;
   title?: string;
   user: User;
   csrf: string;
@@ -40,13 +45,30 @@ export type Music = {
   year?: number;
   type?: string;
   art?: string;
+  fallbackArt?: string;
   genres?: string[];
   mbid?: string;
   artistMbid?: string;
   localId?: string;
+  aliases?: string[];
+  bio?: string;
+  labels?: string[];
+  language?: string;
+  country?: string;
+  credits?: string[];
+  duration?: number;
+  series?: string[];
+  editions?: { name: string; monitored: boolean }[];
+  rating?: number;
+  votes?: number;
+  activity?: number;
+  availability?: 'Imported' | 'Partial' | 'Missing' | 'Pending' | 'Approved';
+  releaseDate?: string;
   secondaryTypes?: string[];
 };
 export type AlbumStatus = {
+  releaseMbid?: string;
+  playback?: import('./library-sync.mts').Playback[];
   state: 'unknown' | 'missing' | 'partial' | 'imported';
   observedAt?: number;
   profile: 'unknown' | 'allowed' | 'excluded' | 'unsupported';
@@ -64,6 +86,7 @@ export type AlbumStatus = {
 };
 export type Shelf = { title: string; items: Music[] };
 export type Discovery = {
+  more?: boolean;
   sources: Source[];
   source?: Source;
   shelves: Shelf[];

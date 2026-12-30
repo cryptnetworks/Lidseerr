@@ -43,7 +43,7 @@ export async function rollbackPhase(
     if (phase === 'seed') mkdirSync(archive, { mode: 0o700 });
     else copyFileSync(snapshot, local, constants.COPYFILE_EXCL);
     const db = new DatabaseSync(local);
-    const schema = phase === 'upgrade' ? 9 : 7;
+    const schema = phase === 'upgrade' ? 10 : 7;
     try {
       if (phase === 'seed') {
         migrate(db, true);

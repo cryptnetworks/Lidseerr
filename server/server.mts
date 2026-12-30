@@ -5,6 +5,12 @@ import { registerPush } from './push.mts';
 import { preferences, registerPreferences } from './preferences.mts';
 import { registerProgress } from './progress.mts';
 import { registerNotifications, loadWebhook } from './notifications.mts';
+import { registerMemberMail } from './member-mail.mts';
+import { registerProfiles } from './profile.mts';
+import { registerAccess } from './access.mts';
+import { registerLists } from './lists.mts';
+import { registerCatalogArt } from './catalog-art.mts';
+import { registerLibrarySync, playbackFor } from './library-sync.mts';
 import { setupRegistry } from './setup.mts';
 import { acquireLock } from './lock.mts';
 import { inspectLidarr } from './lidarr-setup.mts';
@@ -74,7 +80,7 @@ export function connection(
       !lookup &&
       !albums &&
       !art &&
-      !/^(system\/status|rootfolder|qualityprofile|metadataprofile|queue|album\/\d+|track|trackfile|manualimport)$/.test(
+      !/^(system\/status|rootfolder|qualityprofile|metadataprofile|tag|queue|album\/\d+|track|trackfile|manualimport)$/.test(
         route,
       )
     )
@@ -103,10 +109,14 @@ export function connection(
     const result = JSON.parse(data.toString());
     // A service might reflect its own credential in a display label.
     if (
-      ['rootfolder', 'qualityprofile', 'metadataprofile'].includes(route) &&
+      ['rootfolder', 'qualityprofile', 'metadataprofile', 'tag'].includes(
+        route,
+      ) &&
       Array.isArray(result) &&
-      result.some(
-        (entry) => typeof entry?.name === 'string' && entry.name.includes(key),
+      result.some((entry) =>
+        [entry?.name, entry?.label].some(
+          (value) => typeof value === 'string' && value.includes(key),
+        ),
       )
     )
       throw Error('Invalid profile label');
@@ -168,6 +178,10 @@ export async function application(
   });
   for (const [route, file, type] of [
     ['/', 'index.html', 'text/html'],
+    ['/app.webmanifest', 'app.webmanifest', 'application/manifest+json'],
+    ['/icon.svg', 'icon.svg', 'image/svg+xml'],
+    ['/icon-192.png', 'icon-192.png', 'image/png'],
+    ['/icon-512.png', 'icon-512.png', 'image/png'],
     ['/push.js', 'push.js', 'text/javascript'],
     ['/app.js', 'app.js', 'text/javascript'],
     ['/style.css', 'style.css', 'text/css'],
@@ -241,7 +255,20 @@ export async function application(
   );
   app.get('/health', async () => ({ ok: !!db.prepare('SELECT 1').get() }));
   const requireUser = accounts(app, db, endpoint.protocol === 'https:');
-  const jobsReady = registerJobs(app, db, (req) => requireUser(req, 'admin'));
+  const jobsReady = registerJobs(
+    app,
+    db,
+    (req) => requireUser(req, 'admin'),
+    (req) => requireUser(req, 'recent'),
+    version,
+  );
+  const catalogArt = registerCatalogArt(
+    app,
+    db,
+    requireUser,
+    settings?.directory,
+    () => preferences(db).cacheImages,
+  );
   const setup = setupRegistry(db, lidarr, candidates, settings);
   const discovery = registerDiscover(
     app,
@@ -249,9 +276,58 @@ export async function application(
     [...media, ...setup.libraries, ...(catalog ? [catalog.library] : [])],
     catalog,
     setup.metadataProfile,
-    { db, options: () => preferences(db), scope: () => setup.scope('Lidarr') },
+    {
+      db,
+      catalogArt,
+      options: () => preferences(db),
+      scope: () => setup.scope('Lidarr'),
+    },
   );
   const dns = createChannelDNS(() => preferences(db));
+  function caches() {
+    const { images, feeds } = discovery.statistics();
+    const options = preferences(db);
+    return [
+      {
+        key: 'images',
+        name: 'Cover images',
+        size: images,
+        ttl: options.cacheImages ? '5 min' : 'Off',
+      },
+      {
+        key: 'feeds',
+        name: 'Catalog and search',
+        size: feeds,
+        ttl: '5 min · searches 1 min',
+      },
+      {
+        key: 'dns',
+        name: 'Notification DNS',
+        size: dns.size(),
+        ttl: options.dnsCacheEnabled
+          ? options.dnsCacheForceMinTtl +
+            '–' +
+            options.dnsCacheForceMaxTtl +
+            ' seconds'
+          : 'Off',
+      },
+    ];
+  }
+  app.get('/api/v1/caches', async (req) => {
+    requireUser(req, 'admin');
+    return caches();
+  });
+  app.post('/api/v1/caches', async (req) => {
+    const actor = requireUser(req, 'recent');
+    const { key } = body(req, 'key');
+    if (key === 'dns') dns.clear();
+    else if (key === 'feeds' || key === 'images') discovery.clearCache(key);
+    else throw new ApiError(400, 'Choose a cache.');
+    db.prepare(
+      "INSERT INTO events VALUES('setup',?,?,'clear-cache','success')",
+    ).run(Date.now(), actor.username);
+    return caches();
+  });
   registerPreferences(
     app,
     db,
@@ -268,8 +344,21 @@ export async function application(
       dns.clear();
     },
   );
+  registerAccess(app, db, requireUser);
+  registerProfiles(app, db, requireUser);
+  registerMemberMail(app, db, requireUser, settings?.directory, origin, dns);
+  registerLibrarySync(app, db, requireUser, setup, discovery.removeLibrary);
+  registerLists(app, db, requireUser, {
+    resolveAlbum: discovery.resolveAlbum,
+    resolveArtist: discovery.resolveArtist,
+    scope: () => setup.scope('Lidarr'),
+  });
   registerRequests(app, db, requireUser, {
     resolve: discovery.resolveAlbum,
+    read: (route, params) => {
+      if (!lidarr) throw new ApiError(409, 'Connect Lidarr first.');
+      return lidarr.read(route, params);
+    },
     config: setup.submissionConfig,
     enabled: !!lidarr?.write,
     verify(item) {
@@ -299,7 +388,16 @@ export async function application(
             );
           if (artists.length) profile = Number(artists[0].metadataProfileId);
         }
-        return albumStatus(active.read, fresh, profile, release);
+        const status = await albumStatus(active.read, fresh, profile, release);
+        if (status.state === 'missing' || status.state === 'partial') {
+          const playback = await playbackFor(db, fresh, status);
+          if (playback?.some((result) => result.state === 'playable'))
+            throw new ApiError(
+              409,
+              'This edition is already playable. Recheck the album to open your library.',
+            );
+        }
+        return status;
       });
     },
   });
@@ -338,6 +436,7 @@ export async function application(
     discovery.resolveAlbum,
     {},
     discovery.match,
+    catalogArt.fallback,
   );
   const push = registerPush(app, db, requireUser, settings?.directory, origin);
   const channels = registerChannels(

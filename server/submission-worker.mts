@@ -8,11 +8,18 @@ import { canonicalNamedAddress, serviceDestination } from './remote.mts';
 import { lidarrRequest } from './service-request.mts';
 import {
   submitAlbum,
+  type PreflightPhase,
   type SubmissionTarget,
   type Write,
 } from './submission.mts';
 import type { Read } from './service.mts';
 import { albumStatus } from './album-status.mts';
+import type { Role } from '../shared/contracts.mts';
+import { allowed } from './access.mts';
+import { automatic } from './request-extensions.mts';
+import { assertRequestAllowed } from './list-policy.mts';
+import { checkPreset, presetFor } from './request-presets.mts';
+import { preferences } from './preferences.mts';
 
 type Config = Pick<SubmissionTarget, 'root' | 'quality' | 'metadata'> & {
   scope: string;
@@ -46,6 +53,10 @@ function identifier(value: unknown) {
   );
 }
 
+// A non-empty tag is authorized only on the exact artist payload that passed
+// the worker's latest profile, lease and reviewer checks. Consume it once.
+const authorizedTags = new WeakMap<object, number>();
+
 // Deliberately separate from the read client. A configured API key alone never
 // creates this capability. Pin writes to the operator's exact approved base URL.
 export function submissionWriter(
@@ -72,6 +83,8 @@ export function submissionWriter(
       );
     } else {
       assertSafe(route === 'artist');
+      const tag = authorizedTags.get(payload);
+      authorizedTags.delete(payload);
       const options = fields(payload.addOptions);
       const groups = options.albumsToMonitor;
       assertSafe(
@@ -87,7 +100,11 @@ export function submissionWriter(
           payload.rootFolderPath.trim() &&
           payload.monitorNewItems === 'none' &&
           Array.isArray(payload.tags) &&
-          !payload.tags.length &&
+          (tag === undefined
+            ? payload.tags.length === 0
+            : payload.tags.length === 1 &&
+              positive(tag) &&
+              payload.tags[0] === tag) &&
           Object.keys(options).length === 2 &&
           options.searchForMissingAlbums === false &&
           Array.isArray(groups) &&
@@ -120,17 +137,19 @@ function targetFor(
     .prepare(
       `
     SELECT r.releaseGroup AS groupId,s.artistMbid AS artist,s.lidarrAlbumId AS localId,
-      c.scope,c.revision FROM requests r JOIN request_context c ON r.id=c.requestId
+      o.presetId,o.requireEdition,o.release,o.expected,o.delay,
+      c.scope,c.revision,c.type,c.automatic,owner.id AS ownerId,owner.role AS ownerRole,
+      decider.id AS approver,decider.role AS approverRole
+      FROM requests r JOIN request_context c ON r.id=c.requestId
     JOIN album_snapshots s ON r.snapshotId=s.id AND r.releaseGroup=s.releaseGroup
+    LEFT JOIN request_options o ON o.requestId=r.id
     JOIN users owner ON r.owner=owner.id AND owner.enabled=1
     JOIN users decider ON c.approvedBy=decider.id AND decider.enabled=1
     WHERE r.id=? AND r.decision='approved' AND r.processing='queued' AND
     NOT EXISTS (SELECT 1 FROM holds h WHERE h.scope=c.scope AND
       json_extract(h.data,'$.finding') IS NOT 'imported' AND
       (json_extract(h.data,'$.target.group')=r.releaseGroup OR
-       json_extract(h.data,'$.albumId')=s.lidarrAlbumId)) AND
-    ((c.automatic=0 AND decider.role IN ('admin','moderator')) OR
-     (c.automatic=1 AND decider.id=owner.id AND EXISTS (SELECT 1 FROM auto_approval WHERE userId=owner.id)))`,
+       json_extract(h.data,'$.albumId')=s.lidarrAlbumId))`,
     )
     .get(job.requestId);
   assertSafe(
@@ -140,12 +159,49 @@ function targetFor(
       current.scope === row.scope &&
       current.revision === row.revision,
   );
+  assertRequestAllowed(db, job.requestId);
+  assertSafe(
+    allowed(
+      db,
+      { id: Number(row.ownerId), role: row.ownerRole as Role },
+      'request',
+    ),
+  );
+  assertSafe(
+    String(row.type).toLowerCase() !== 'ep' || preferences(db).allowEP,
+  );
+  assertSafe(
+    row.automatic
+      ? row.ownerId === row.approver &&
+          automatic(db, Number(row.ownerId), String(row.type))
+      : allowed(
+          db,
+          { id: Number(row.approver), role: row.approverRole as Role },
+          'review',
+        ),
+  );
+  if (row.presetId || row.requireEdition || row.delay)
+    assertSafe(
+      !row.automatic &&
+        allowed(
+          db,
+          { id: Number(row.approver), role: row.approverRole as Role },
+          'advanced',
+        ),
+    );
+  const preset = row.presetId
+    ? presetFor(db, Number(row.presetId), current)
+    : undefined;
   return {
     group: String(row.groupId),
     artist: String(row.artist),
-    root: current.root,
-    metadata: current.metadata,
-    quality: current.quality,
+    root: preset?.root ?? current.root,
+    metadata: preset?.metadata ?? current.metadata,
+    quality: preset?.quality ?? current.quality,
+    ...(preset && { preset }),
+    ...(row.requireEdition && {
+      edition: { id: String(row.release), tracks: Number(row.expected) },
+    }),
     ...(positive(row.localId) ? { localId: row.localId } : {}),
   };
 }
@@ -193,7 +249,12 @@ async function reconcile(
     },
     target.metadata,
   );
-  return coverage.state === 'imported' ? 'finished' : 'review';
+  return coverage.state === 'imported' &&
+    (!target.edition ||
+      (target.edition.id === coverage.releaseMbid &&
+        target.edition.tracks === coverage.expected))
+    ? 'finished'
+    : 'review';
 }
 
 export async function submitNext(
@@ -219,6 +280,8 @@ export async function submitNext(
       )
       .get(job.id, job.lease, Date.now());
   let outcome: Outcome = 'review';
+  let preflightFailure = false;
+  let phase: PreflightPhase = 'approval';
   try {
     const target = targetFor(db, job, config);
     const current = () => {
@@ -235,6 +298,20 @@ export async function submitNext(
       outcome = await reconcile(db, job.requestId, read, target);
     } else {
       const dispatch: Write = async (step, payload) => {
+        if (target.preset)
+          await checkPreset(
+            read,
+            target.preset,
+            step === 'artist' ? payload.rootFolderPath : undefined,
+          );
+        if (step === 'artist')
+          assertSafe(
+            payload.qualityProfileId === target.quality &&
+              payload.metadataProfileId === target.metadata &&
+              payload.foreignArtistId === target.artist &&
+              JSON.stringify(payload.tags) ===
+                JSON.stringify(target.preset?.tag ? [target.preset.tag] : []),
+          );
         const albumId = step === 'artist' ? null : oneAlbum(payload);
         transaction(db, () => {
           assertSafe(validLease());
@@ -243,7 +320,14 @@ export async function submitNext(
             'INSERT INTO submission_steps(requestId,step,started,albumId) VALUES(?,?,?,?)',
           ).run(job.requestId, step, Date.now(), albumId);
         });
-        const result = await write(step, payload);
+        if (step === 'artist' && target.preset?.tag)
+          authorizedTags.set(payload, target.preset.tag);
+        let result: unknown;
+        try {
+          result = await write(step, payload);
+        } finally {
+          authorizedTags.delete(payload);
+        }
         let commandId: number | null = null;
         if (step === 'command') {
           const task = fields(result);
@@ -260,7 +344,14 @@ export async function submitNext(
         ).run(Date.now(), commandId, job.requestId, step);
         return result;
       };
-      outcome = await submitAlbum(read, dispatch, target);
+      outcome = await submitAlbum(read, dispatch, target, (value) => {
+        phase = value;
+      });
+      preflightFailure =
+        outcome === 'review' &&
+        !db
+          .prepare('SELECT 1 FROM submission_steps WHERE requestId=?')
+          .get(job.requestId);
       if (
         outcome === 'review' &&
         db
@@ -274,6 +365,7 @@ export async function submitNext(
     current();
   } catch {
     outcome = 'review';
+    preflightFailure = false;
   }
   return transaction(db, () => {
     if (!interrupted && !validLease()) return 'lost';
@@ -284,6 +376,12 @@ export async function submitNext(
       .run(outcome === 'review' ? 'review' : 'complete', job.id, job.lease);
     if (!result.changes) return 'lost';
     const now = Date.now();
+    if (preflightFailure)
+      db.prepare(
+        `INSERT INTO request_preflight_failures(requestId,failed,phase)
+        SELECT requestId,?,? FROM jobs WHERE id=? AND attempts IN (1,2) AND state='review'
+        AND NOT EXISTS(SELECT 1 FROM submission_steps WHERE requestId=jobs.requestId)`,
+      ).run(now, phase, job.id);
     if (
       db
         .prepare(

@@ -630,3 +630,40 @@ test('mismatched Lidarr results and late matches after a settings change cannot 
   resume.release();
   await pending;
 });
+
+test('bounded MusicBrainz pagination presents joint credits without authorizing a single-credit match', async (t) => {
+  const { call, calls, fake } = await fixture(t, async () =>
+    assert.fail('Joint credit cannot be submitted'),
+  );
+  await call('/save', enableSearch);
+  const joint = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+  fake.reply = (url) =>
+    url.includes('offset=100')
+      ? Response.json({
+          'release-group-count': 101,
+          'release-groups': [
+            {
+              ...releaseGroup,
+              id: joint,
+              'artist-credit': [
+                credit,
+                {
+                  artist: {
+                    id: 'aaaa0000-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+                    name: 'South',
+                  },
+                },
+              ],
+            },
+          ],
+        })
+      : catalog(url);
+  await call('/search', term, 200, 1);
+  const page = await call('/search', { ...browseArtist, page: '1' }, 200, 1);
+  const album = page.shelves[0].items[0];
+  assert.equal(album.artist, 'North & South');
+  assert.equal(album.artistMbid, undefined);
+  assert.ok(calls.at(-1)?.url.includes('offset=100'));
+  await call('/match', { artist, group: joint }, 409, 1);
+  await call('/search', { ...browseArtist, page: '20' }, 400, 1);
+});

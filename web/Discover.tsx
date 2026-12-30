@@ -1,3 +1,11 @@
+import {
+  Customize,
+  SaveSearch,
+  HomeRows,
+  ResultRows,
+  useLayout,
+} from './DiscoverRows.tsx';
+import { translate as t, dateText } from './locale.mts';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowPathIcon,
@@ -25,11 +33,17 @@ import type {
 } from '../shared/contracts.mts';
 import { request } from './api.mts';
 import { usePanel } from './Panel.tsx';
-import { AlbumAction } from './Requests.tsx';
+import { PlaybackBadges } from './LibrarySync.tsx';
+import { SavedShelf, ListActions } from './Lists.tsx';
+import type { RequestView } from '../shared/request-parity.mts';
+import { AlbumAction, RequestShelf, RequestPicker } from './Requests.tsx';
 import { Button, Alert, LoadingSpinner } from './components/Controls.tsx';
 
 function Cover({ item }: { item: Music }) {
-  const [failed, fail] = useState('');
+  const [failed, fail] = useState<string[]>([]);
+  const src = [item.art, item.fallbackArt].find(
+    (value) => value && !failed.includes(value),
+  );
   // Keep the same fallback across visits without sending artwork requests
   // to an external provider. Real server-supplied covers take precedence.
   let tone = 0;
@@ -50,12 +64,12 @@ function Cover({ item }: { item: Music }) {
       ) : (
         <span className="vinyl" />
       )}
-      {item.art && failed !== item.art && (
+      {src && (
         <img
           loading="lazy"
           alt=""
-          src={item.art}
-          onError={() => fail(item.art!)}
+          src={src}
+          onError={() => fail((prior) => prior.concat(src))}
         />
       )}
     </span>
@@ -112,12 +126,12 @@ function Rail({
             aria-expanded={more}
             onClick={() => setMore(!more)}
           >
-            {data.title}
+            {t(data.title)}
             <ChevronRightIcon />
           </Button>
         </h2>
         {more ? (
-          <Button onClick={() => setMore(false)}>Show less</Button>
+          <Button onClick={() => setMore(false)}>{t('Show less')}</Button>
         ) : (
           <>
             <Button
@@ -163,8 +177,15 @@ function Rail({
           >
             <Cover item={item} />
             {requestable && item.kind === 'album' && (
-              <span className="card-action">
-                <PlusIcon aria-hidden="true" /> <span>Check &amp; request</span>
+              <span className={'card-action ' + (item.availability ?? '')}>
+                {item.availability === 'Imported' ? (
+                  <CheckCircleIcon aria-hidden="true" />
+                ) : item.availability && item.availability !== 'Missing' ? (
+                  <InformationCircleIcon aria-hidden="true" />
+                ) : (
+                  <PlusIcon aria-hidden="true" />
+                )}{' '}
+                <span>{item.availability ?? 'Check & request'}</span>
               </span>
             )}
             <strong title={item.title}>{item.title}</strong>
@@ -186,6 +207,37 @@ function Rail({
   );
 }
 
+function MetadataFields({ item }: { item: Music }) {
+  return (
+    <>
+      {item.bio && (
+        <details>
+          <summary>About {item.title}</summary>
+          <p>{item.bio}</p>
+        </details>
+      )}
+      {item.aliases && <p>Also known as {item.aliases.join(' · ')}</p>}
+      {item.credits && <p>Credits · {item.credits.join(' · ')}</p>}
+      {item.labels && <p>Label · {item.labels.join(' · ')}</p>}
+      {item.rating && (
+        <p>
+          Lidarr rating · {item.rating}/10 · {item.votes} votes
+        </p>
+      )}
+      {item.editions?.length && (
+        <details>
+          <summary>Editions · {item.editions.length}</summary>
+          {item.editions.map((e, n) => (
+            <p key={n}>
+              {e.monitored ? 'Monitored · ' : ''}
+              {e.name}
+            </p>
+          ))}
+        </details>
+      )}
+    </>
+  );
+}
 function identifiers(item: Music) {
   const group = item.kind === 'album' ? item.mbid : undefined;
   const artist = item.kind === 'artist' ? item.mbid : item.artistMbid;
@@ -195,12 +247,26 @@ function identifiers(item: Music) {
       <summary>MusicBrainz IDs</summary>
       {artist && (
         <p>
-          Artist <code>{artist}</code>
+          <a
+            href={'https://musicbrainz.org/artist/' + artist}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Artist ↗
+          </a>{' '}
+          <code>{artist}</code>
         </p>
       )}
       {group && (
         <p>
-          Release group <code>{group}</code>
+          <a
+            href={'https://musicbrainz.org/release-group/' + group}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Release group ↗
+          </a>{' '}
+          <code>{group}</code>
         </p>
       )}
     </details>
@@ -232,7 +298,7 @@ function TrackList({ tracks }: Pick<AlbumStatus, 'tracks'>) {
   const multidisc = tracks.some((t) => t.disc > 1);
   return (
     <div className="track-list">
-      <h3>Tracks</h3>
+      <h3>{t('Tracks')}</h3>
       <ol>
         {tracks.map((track, index) => {
           const file = track.hasFile;
@@ -365,9 +431,7 @@ function Evidence({ item, session }: { item: Music; session: Session }) {
           {checked && (
             <p>
               {status.observedAt ? 'Checked' : 'Last attempt'}{' '}
-              <time dateTime={checked.toISOString()}>
-                {checked.toLocaleString()}
-              </time>
+              <time dateTime={checked.toISOString()}>{dateText(checked)}</time>
             </p>
           )}
         </div>
@@ -382,9 +446,15 @@ function Evidence({ item, session }: { item: Music; session: Session }) {
           {status.state === 'unknown' ? 'Try again' : 'Recheck'}
         </Button>
       </div>
-      {!busy && status.state !== 'imported' && item.mbid && item.artistMbid && (
-        <AlbumAction session={session} item={item} status={status} />
-      )}
+      <PlaybackBadges playback={status.playback} />
+      {!busy &&
+        !status.playback?.some((p) => p.state === 'playable') &&
+        status.state !== 'imported' &&
+        item.mbid &&
+        item.artistMbid && (
+          <AlbumAction session={session} item={item} status={status} />
+        )}
+      <ListActions item={item} session={session} />
       <div className="release-info">
         {status.edition && (
           <p>
@@ -444,6 +514,10 @@ function Album({
   find: (title: string) => void;
 }) {
   const popup = useRef<HTMLDialogElement>(null);
+  const [expanded, expand] = useState(
+    () =>
+      location.hash.startsWith('#discover/') && history.state?.detail !== true,
+  );
   useEffect(() => {
     const el = popup.current!;
     el.showModal();
@@ -455,6 +529,7 @@ function Album({
   return (
     <dialog
       ref={popup}
+      className={expanded ? 'album-page' : undefined}
       aria-labelledby="album-title"
       onClose={close}
       onClick={(e) => {
@@ -479,26 +554,44 @@ function Album({
             <p className="album-credit">{item.artist}</p>
             <p>{item.detail}</p>
             <p>{item.genres?.join(' · ')}</p>
-            {artist && item.artistId && item.artist && (
+            <MetadataFields item={item} />
+            <div className="album-links">
               <Button
                 className="artist-link"
-                onClick={() =>
-                  artist({
-                    kind: 'artist',
-                    id: item.artistId!,
-                    title: item.artist!,
-                    mbid: item.artistMbid,
-                  })
-                }
+                aria-pressed={expanded}
+                onClick={() => expand(!expanded)}
               >
-                View artist <ChevronRightIcon />
+                {t(expanded ? 'Compact view' : 'Full album page')}
               </Button>
-            )}
+              {artist && item.artistId && item.artist && (
+                <Button
+                  className="artist-link"
+                  onClick={() =>
+                    artist({
+                      kind: 'artist',
+                      id: item.artistId!,
+                      title: item.artist!,
+                      mbid: item.artistMbid,
+                    })
+                  }
+                >
+                  {t('View artist')} <ChevronRightIcon />
+                </Button>
+              )}
+            </div>
           </div>
         </div>
         <div className="album-body">
           {source === 'MusicBrainz' ? (
-            <MusicBrainzMatch session={session} item={item} />
+            item.artistMbid ? (
+              <MusicBrainzMatch session={session} item={item} />
+            ) : (
+              <p className="catalog-note">
+                Multiple artists share this credit. Find the exact release in
+                Lidarr before requesting it.{' '}
+                <Button onClick={() => find(item.title)}>Find in Lidarr</Button>
+              </p>
+            )
           ) : source === 'Lidarr' ? (
             <>
               <Evidence session={session} item={item} />
@@ -537,6 +630,10 @@ type ResultsProps = {
   artist?: Music;
   pick: PickItem;
   external?: boolean;
+  find: (value: string) => void;
+  layout: ReturnType<typeof useLayout>;
+  openRequests: (view: RequestView, id?: number) => void;
+  searchMusic: (term: string) => void;
 };
 function Results({
   session,
@@ -545,14 +642,52 @@ function Results({
   artist,
   pick,
   external,
+  find,
+  layout,
+  openRequests,
+  searchMusic,
 }: ResultsProps) {
   const [data, set] = useState<Discovery>();
+  const [page, nextPage] = useState(0);
+  const [paging, more] = useState(false);
+  const [nextError, problem] = useState(false);
+  async function append() {
+    if (paging || !external || !data?.more) return;
+    more(true);
+    problem(false);
+    try {
+      const next = await request<Discovery>('metadata/search', session, {
+        query: artist ? '' : term,
+        artist: artist?.id ?? '',
+        page: String(page + 1),
+      });
+      const grouped = new Map(data.shelves.map((s) => [s.title, [...s.items]]));
+      for (const row of next.shelves) {
+        const values = grouped.get(row.title) ?? [];
+        for (const item of row.items)
+          if (!values.some((i) => i.id === item.id)) values.push(item);
+        grouped.set(row.title, values);
+      }
+      set({
+        ...data,
+        more: next.more,
+        shelves: [...grouped].map(([title, items]) => ({ title, items })),
+      });
+      nextPage(page + 1);
+    } catch {
+      problem(true);
+    } finally {
+      more(false);
+    }
+  }
   const [error, fail] = useState('');
   const [retry, reload] = useState(0);
   useEffect(() => {
     let current = true;
     fail('');
     set(undefined);
+    nextPage(0);
+    problem(false);
     async function load() {
       const fields = { query: artist ? '' : term, artist: artist?.id ?? '' };
       const feed: Discovery = external
@@ -619,6 +754,35 @@ function Results({
         </p>
       </article>
     );
+  const requestable = !!external || data.source === 'Lidarr';
+  const render = (row: Shelf, expanded = false) => (
+    <Rail
+      key={row.title}
+      data={row}
+      discography={!!artist || expanded}
+      requestable={requestable}
+      pick={pick}
+    />
+  );
+  const picker = (row: Shelf) =>
+    requestable ? (
+      <RequestPicker
+        key={
+          (external ? 'mb' : 'lidarr') +
+          (artist?.id ?? '') +
+          row.items.map((i) => i.id).join(',')
+        }
+        session={session}
+        items={row.items.filter(
+          (i) =>
+            i.kind === 'album' &&
+            i.artistMbid &&
+            i.mbid &&
+            (!artist || i.artistMbid === artist.mbid),
+        )}
+        source={external ? 'MusicBrainz' : 'Lidarr'}
+      />
+    ) : null;
   const partial =
     data.source === 'Lidarr' &&
     artist &&
@@ -649,7 +813,7 @@ function Results({
       {!data.shelves.length ? (
         <article className="empty">
           <MusicalNoteIcon />
-          <h2>{search ? 'No matches' : 'No music found'}</h2>
+          <h2>{search ? t('No matches') : 'No music found'}</h2>
           <p>
             {search
               ? 'Try an artist name or a different title.'
@@ -657,17 +821,44 @@ function Results({
                 ? 'Search by album title to find a specific release.'
                 : 'No entries were returned for this selection.'}
           </p>
+          {!external && data.source !== 'Lidarr' && (
+            <Button
+              className="primary"
+              onClick={() => find(term || artist?.title || '')}
+            >
+              <PlusIcon />
+              Find in Lidarr
+            </Button>
+          )}
         </article>
+      ) : !artist && !term ? (
+        <HomeRows
+          shelves={data.shelves}
+          layout={layout}
+          find={find}
+          render={render}
+          picker={picker}
+          recent={
+            <RequestShelf session={session} openRequests={openRequests} />
+          }
+          saved={<SavedShelf session={session} searchMusic={searchMusic} />}
+        />
       ) : (
-        data.shelves.map((row) => (
-          <Rail
-            key={row.title}
-            data={row}
-            discography={!!artist}
-            requestable={!!external || data.source === 'Lidarr'}
-            pick={pick}
-          />
-        ))
+        <ResultRows
+          shelves={data.shelves}
+          render={render}
+          picker={artist ? picker : undefined}
+        />
+      )}
+      {external && data.more && (
+        <Button busy={paging} onClick={() => void append()}>
+          Load more from MusicBrainz
+        </Button>
+      )}
+      {nextError && (
+        <Alert>
+          Could not load the next page. Your current results are unchanged.
+        </Alert>
       )}
     </>
   );
@@ -681,6 +872,8 @@ export function Discover({
   clear,
   requesting,
   openSetup,
+  openRequests,
+  searchMusic,
 }: {
   session: Session;
   source?: Source;
@@ -689,11 +882,14 @@ export function Discover({
   clear: () => void;
   requesting: boolean;
   openSetup: () => void;
+  openRequests: (view: RequestView, id?: number) => void;
+  searchMusic: (term: string) => void;
 }) {
+  const layout = useLayout(session);
   const library = usePanel<Source[]>(session, 'libraries');
   const sources = library.data ?? [];
   const [finding, showSearch] = useState(requesting);
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(requesting ? term : '');
   const [lookup, search] = useState<{ term: string; external: boolean }>();
   const [musicBrainz, enable] = useState<boolean>();
   const searchBox = useRef<HTMLInputElement>(null);
@@ -720,9 +916,107 @@ export function Discover({
   const origin = useRef<{ button: HTMLButtonElement; scroll: number }>(null);
   const selected = source && sources.includes(source) ? source : sources[0];
   const external = !!lookup?.external;
-  const activeSource = finding ? 'Lidarr' : selected;
+  const [deep, setDeep] = useState(false);
+  const [unavailable, report] = useState(false);
+  const activeSource = finding || deep ? 'Lidarr' : selected;
+  const trail = useRef(
+    new Map<string, { artist?: Music; album?: Music; scroll: number }>(),
+  );
+  const routeVersion = useRef(0);
+  useEffect(() => {
+    let mounted = true;
+    function loadRoute() {
+      const current = ++routeVersion.current;
+      const route = location.hash;
+      report(false);
+      if (!route.startsWith('#discover/')) {
+        if (route === '#discover' || !route) {
+          details(undefined);
+          open(undefined);
+          setDeep(false);
+        }
+        return;
+      }
+      const known = trail.current.get(route);
+      if (known) {
+        open(known.artist);
+        details(known.album);
+        requestAnimationFrame(() => window.scrollTo(0, known.scroll));
+        return;
+      }
+      const match = /^#discover\/([a-f0-9-]{36})(?:\/([a-f0-9-]{36}))?$/.exec(
+        route,
+      );
+      if (!match) {
+        report(true);
+        return;
+      }
+      setDeep(true);
+      void request<Music>('discover/open', session, {
+        artist: match[1],
+        group: match[2] ?? '',
+      })
+        .then((item) => {
+          if (!mounted || current !== routeVersion.current) return;
+          if (item.kind === 'artist') {
+            open(item);
+            details(undefined);
+          } else {
+            details(item);
+            open(undefined);
+          }
+        })
+        .catch(() => {
+          if (mounted && current === routeVersion.current) report(true);
+        });
+    }
+    if (location.hash.startsWith('#discover/')) loadRoute();
+    window.addEventListener('hashchange', loadRoute);
+    return () => {
+      mounted = false;
+      window.removeEventListener('hashchange', loadRoute);
+    };
+  }, [session]);
+  function mark(currentArtist?: Music, currentAlbum?: Music, replace = false) {
+    ++routeVersion.current;
+    if (external || activeSource !== 'Lidarr') return;
+    const id = currentAlbum ? currentAlbum.artistMbid : currentArtist?.mbid;
+    const route =
+      id && (!currentAlbum || currentAlbum.mbid)
+        ? '#discover/' + id + (currentAlbum ? '/' + currentAlbum.mbid : '')
+        : '#discover';
+    if (id)
+      trail.current.set(route, {
+        artist: currentArtist,
+        album: currentAlbum,
+        scroll: currentAlbum ? window.scrollY : 0,
+      });
+    if (location.hash !== route) {
+      if (replace) history.replaceState(null, '', route);
+      else {
+        if (!location.hash) history.replaceState(null, '', '#discover');
+        history.pushState({ detail: true }, '', route);
+      }
+    }
+  }
+  function closeAlbum() {
+    details(undefined);
+    if (
+      !external &&
+      activeSource === 'Lidarr' &&
+      location.hash.startsWith('#discover/')
+    ) {
+      if (trail.current.has(location.hash)) history.back();
+      else {
+        history.replaceState(null, '', '#discover');
+        setDeep(false);
+      }
+    }
+  }
   const activeTerm = finding ? (lookup?.term ?? '') : term;
   function find(title: string) {
+    mark(undefined, undefined, true);
+    setDeep(false);
     details(undefined);
     open(undefined);
     showSearch(true);
@@ -733,6 +1027,7 @@ export function Discover({
   }
 
   function viewArtist(item: Music) {
+    mark(item);
     details(undefined);
     open(item);
     window.scrollTo(0, 0);
@@ -745,6 +1040,7 @@ export function Discover({
     if (item.kind === 'artist') viewArtist(item);
     else {
       button.focus({ preventScroll: true });
+      mark(artist, item);
       details(item);
     }
   }
@@ -755,6 +1051,8 @@ export function Discover({
       showSearch(false);
       return;
     }
+    mark(undefined, undefined, true);
+    setDeep(false);
     open(undefined);
     const prior = origin.current;
     if (prior)
@@ -774,10 +1072,10 @@ export function Discover({
         <h1 tabIndex={-1} ref={heading}>
           {artist?.title ||
             (finding
-              ? 'Request music'
+              ? t('Request music')
               : term
                 ? 'Results for “' + term + '”'
-                : 'Discover')}
+                : t('Discover'))}
         </h1>
         {!finding && sources.length > 0 && (
           <label className="source">
@@ -789,6 +1087,8 @@ export function Discover({
                 aria-label="Music library"
                 value={selected}
                 onChange={(e) => {
+                  mark(undefined, undefined, true);
+                  setDeep(false);
                   open(undefined);
                   select(e.target.value as Source);
                   window.scrollTo(0, 0);
@@ -806,11 +1106,17 @@ export function Discover({
             className="primary request-entry"
             onClick={() => find(artist?.title || term)}
           >
-            <PlusIcon /> Request music
+            <PlusIcon /> {t('Request music')}
           </Button>
         )}
       </div>
       {library.feedback}
+      {unavailable && (
+        <Alert>
+          That link could not be matched in Lidarr.{' '}
+          <Button onClick={clear}>Return to Discover</Button>
+        </Alert>
+      )}
       {finding && !artist && (
         <form
           className="request-search"
@@ -822,7 +1128,7 @@ export function Discover({
               search({ term: input.trim(), external: false });
           }}
         >
-          <label htmlFor="request-title">Find an artist or album</label>
+          <label htmlFor="request-title">{t('Find an artist or album')}</label>
           <div>
             <input
               ref={searchBox}
@@ -841,7 +1147,7 @@ export function Discover({
                 className="primary"
                 disabled={!input.trim()}
               >
-                <MagnifyingGlassIcon /> Search Lidarr
+                <MagnifyingGlassIcon /> {t('Search Lidarr')}
               </Button>
             )}
             {musicBrainz && (
@@ -849,7 +1155,7 @@ export function Discover({
                 onClick={() => search({ term: input.trim(), external: true })}
                 disabled={!input.trim()}
               >
-                Search MusicBrainz
+                {t('Search MusicBrainz')}
               </Button>
             )}
           </div>
@@ -879,9 +1185,7 @@ export function Discover({
       )}
       {finding && artist && (
         <p className="catalog-note">
-          {external
-            ? 'MusicBrainz · Up to 100 albums and EPs'
-            : 'Lidarr catalog'}
+          {external ? 'MusicBrainz · Albums and EPs' : 'Lidarr catalog'}
         </p>
       )}
       {artist && (
@@ -897,12 +1201,18 @@ export function Discover({
                 .filter(Boolean)
                 .join(' · ')}
             </p>
+            <MetadataFields item={artist} />
             {identifiers(artist)}
+            {activeSource === 'Lidarr' && !external && (
+              <ListActions session={session} item={artist} />
+            )}
           </div>
         </div>
       )}
       {/* Keep the original shelves mounted so focus, expansion and scroll position survive a round trip. */}
       <div hidden={!!artist}>
+        {!finding && !term && <Customize layout={layout} />}
+        {activeTerm && <SaveSearch layout={layout} term={activeTerm} />}
         {finding && lookup && (
           <p className="search-caption" role="status">
             {external ? 'MusicBrainz' : 'Lidarr'} results for “{lookup.term}”
@@ -919,6 +1229,10 @@ export function Discover({
             source={activeSource}
             term={activeTerm}
             pick={pick}
+            find={find}
+            layout={layout}
+            openRequests={openRequests}
+            searchMusic={searchMusic}
             external={external}
           />
         )}
@@ -930,6 +1244,10 @@ export function Discover({
           term={activeTerm}
           artist={artist}
           pick={pick}
+          find={find}
+          layout={layout}
+          openRequests={openRequests}
+          searchMusic={searchMusic}
           external={external}
         />
       )}
@@ -940,7 +1258,7 @@ export function Discover({
           session={session}
           source={external ? 'MusicBrainz' : activeSource}
           find={find}
-          close={() => details(undefined)}
+          close={closeAlbum}
           artist={
             artist &&
             (artist.id === album.artistId ||

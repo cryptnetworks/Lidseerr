@@ -280,7 +280,7 @@ export async function prepareSnapshot(
     migrate(source, true);
     listenerPassword = await seed(source);
     credentials = await privateSettings(source, original);
-    verify(source, 9);
+    verify(source, 10);
     // All writers are stopped. SQLite's backup API includes committed WAL pages.
     await backup(source, snapshot);
     cpSync(join(original, keys), join(vault, keys), {
@@ -328,7 +328,7 @@ export async function cleanRestore(
   copyFileSync(snapshot, restored, constants.COPYFILE_EXCL);
   const probe = new DatabaseSync(restored);
   try {
-    verify(probe, 9);
+    verify(probe, 10);
     assert.throws(
       () => loadManaged(probe, clean, 'Lidarr'),
       /private credential storage/,
@@ -378,7 +378,7 @@ export async function cleanRestore(
         )
         .get(),
     );
-    const submissions = await resume(db, 9, password, listenerPassword);
+    const submissions = await resume(db, 10, password, listenerPassword);
     assert(readFileSync(snapshot).equals(bytes));
     assert.equal(statSync(snapshot).mode & 0o077, 0);
     return submissions;
@@ -393,6 +393,7 @@ async function localUpgrade(root: string) {
   try {
     migrate(fixture, true);
     // Local regression fixture only. The two-image drill uses the v7 build.
+    fixture.exec((await import('./schema-fixture.mts')).removeParity);
     fixture.exec(`DROP TABLE metadata_settings; DROP TRIGGER revoke_push;
       DROP TABLE push_subscriptions; DROP TABLE push_key; DROP TABLE channel_delivery;
       DROP TABLE channels; DROP TABLE preferences; DROP TABLE disconnected_services;
@@ -411,7 +412,7 @@ async function localUpgrade(root: string) {
       if (step === 'failed') failedUpgrade(db);
       else if (step === 'upgrade') {
         migrate(db);
-        verify(db, 9);
+        verify(db, 10);
       }
     } finally {
       db.close();
@@ -442,7 +443,7 @@ if (import.meta.main) {
         event: 'restore_drill_passed',
         platform: process.platform,
         arch: process.arch,
-        schema: 9,
+        schema: 10,
         submissions,
       }),
     );

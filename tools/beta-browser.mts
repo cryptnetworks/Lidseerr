@@ -1,6 +1,14 @@
 // Run against the compiled application and the disposable Lidarr fixture.
 // Never start a trace or print browser errors, markup, form data or cookies.
 import axe from 'axe-core';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const captures =
+  process.env.LIDSEERR_VISUALS === '1'
+    ? mkdtempSync(join(tmpdir(), 'lidseerr-parity-'))
+    : undefined;
+if (captures) console.log('Local screenshots', captures);
 import {
   chromium,
   firefox,
@@ -139,6 +147,19 @@ async function scan(page: Page, label: string, sizes = widths) {
         })),
       };
     });
+    if (captures && [320, 390, 1280].includes(width)) {
+      const filename =
+        label.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + width + '.png';
+      await page.screenshot({
+        path: join(captures, filename),
+        animations: 'disabled',
+        mask: [
+          page.locator(
+            'input[type=password],input[name=code],.people-code code',
+          ),
+        ],
+      });
+    }
     scans++;
     if (info.violations.length || info.overflow > 1 || !info.reduced) {
       failures++;
@@ -416,11 +437,32 @@ async function walk(
     !(await button(member, 'Review queue').count()),
     'listener cannot review',
   );
-  await activate(sidebar, 'My Requests');
-  await activate(admin, 'Review queue');
-  await activate(admin, 'Approve');
-  await activate(admin, 'Confirm approval');
-  await text(admin, 'Request approved.');
+  await scan(member, 'personal requests', [320, 1280]);
+  await activate(sidebar, 'People');
+  await admin.getByText('Create a listener account', { exact: true }).click();
+  const moderatorPassword = token();
+  await admin.getByLabel('Login name').fill('reviewer');
+  await admin.getByLabel('Initial password').fill(moderatorPassword);
+  await activate(admin, 'Create listener');
+  await activate(admin, 'Edit access for reviewer');
+  await admin.getByLabel('Access preset').selectOption('moderator');
+  await activate(admin, 'Review changes');
+  await activate(admin, 'Save access');
+  await text(admin, 'Access saved for reviewer.');
+  const moderator = await screen(browser, 390);
+  await moderator.goto(origin);
+  await moderator.getByLabel('Username', { exact: true }).fill('reviewer');
+  await moderator
+    .getByLabel('Password', { exact: true })
+    .fill(moderatorPassword);
+  await activate(moderator, 'Sign In');
+  await activate(moderator, '1 pending approval');
+  await button(moderator, 'Approve').waitFor();
+  await scan(moderator, 'review queue', [320, 390, 1280]);
+  await activate(moderator, 'Approve');
+  await activate(moderator, 'Confirm approval');
+  await text(moderator, 'Request approved.');
+  await moderator.context().close();
   await server.waitForHold();
   await activate(sidebar, 'Import Assistance');
   await activate(admin, 'Scan queue');
@@ -499,6 +541,134 @@ async function walk(
   );
 }
 
+async function parity(browser: Browser) {
+  const page = await screen(browser, 1280);
+  const nav = page.locator('aside nav');
+  stage('multi-library registration');
+  await page.goto(origin);
+  await signup(page, 'parity');
+  await activate(page, 'Test connection');
+  await activate(page, 'Save Lidarr');
+  await text(page, 'Lidarr settings saved.');
+  await page.getByRole('button', { name: /Review$/ }).click();
+  await activate(page, 'Finish and open People');
+  await page
+    .getByText('Permissions and role defaults', { exact: true })
+    .click();
+  await scan(page, 'people and permissions', [320, 1280]);
+  await activate(page, 'Create invitation');
+  const invite = await page.locator('.people-code code').innerText();
+  await activate(page, 'Hide code');
+  await activate(nav, 'Discover');
+  const source = page.getByLabel('Music library', { exact: true });
+  for (const provider of ['Plex', 'Jellyfin', 'Navidrome']) {
+    stage(provider + ' catalog');
+    await source.selectOption(provider);
+    const card = page.locator('.music-card.album').first();
+    await card.click();
+    await page.getByText('Listed in ' + provider).waitFor();
+    await activate(page, 'Find in catalog');
+    const search = page.getByLabel('Find an artist or album');
+    check((await search.inputValue()) === 'Winter Sky', 'prefilled request');
+    await activate(page, 'Search Lidarr');
+    await page.locator('.music-card.album').filter({ hasText: '2020' }).click();
+    await button(page, 'Request album').waitFor();
+    if (provider === 'Plex') {
+      await activate(page, 'Save to watchlist');
+      await button(page, 'Remove from watchlist').waitFor();
+      await scan(page, 'album and watchlist', [320, 1280]);
+      const url = page.url();
+      check(url.includes('#discover/'), 'stable album link');
+      const other = await page.context().newPage();
+      await other.goto(url);
+      await button(other, 'Request album').waitFor();
+      await scan(other, 'album page', [320, 1280]);
+      await other.close();
+    }
+    await activate(page, 'Close album');
+    await page.locator('dialog').waitFor({ state: 'detached' });
+    await activate(page, 'Back');
+    check((await source.inputValue()) === provider, 'preserve library');
+  }
+  stage('listener requests missing music from Plex');
+  const listener = await screen(browser, 390);
+  await listener.goto(origin);
+  await activate(listener, 'Use an invitation');
+  await listener.getByLabel('Invitation code', { exact: true }).fill(invite);
+  await signup(listener, 'musicfan');
+  const library = listener.getByLabel('Music library', { exact: true });
+  await library.selectOption('Plex');
+  await listener.locator('.music-card.album').first().waitFor();
+  await activate(listener, 'Request music');
+  await listener.getByLabel('Find an artist or album').fill('Winter Sky');
+  await activate(listener, 'Search Lidarr');
+  await listener
+    .locator('.music-card.album')
+    .filter({ hasText: '2020' })
+    .click();
+  const detail = listener.getByRole('dialog', { name: 'Winter Sky' });
+  await activate(detail, 'Request album');
+  await detail
+    .getByRole('status')
+    .filter({ hasText: 'Pending review' })
+    .waitFor();
+  await scan(listener, 'Plex request', [390, 1280]);
+  await activate(detail, 'Close album');
+  await listener.locator('dialog').waitFor({ state: 'detached' });
+  await activate(listener, 'Back');
+  check(
+    (await library.inputValue()) === 'Plex',
+    'Plex still selected after submitting',
+  );
+  await listener.context().close();
+  await source.selectOption('Lidarr');
+  await page.getByText('Customize Discover', { exact: true }).click();
+  await activate(page, 'Move down Recent requests');
+  await activate(page, 'Save layout');
+  await text(page, 'Discover updated.');
+  await scan(page, 'custom shelves', [320, 1280]);
+  await activate(nav, 'Lists & Issues');
+  await text(page, 'Winter Sky');
+  await scan(page, 'saved music', [320, 1280]);
+  await activate(nav, 'Service health');
+  await page.locator('.readiness').waitFor();
+  await scan(page, 'service health', [320, 1280]);
+  await activate(nav, 'Settings');
+  for (const label of [
+    'General',
+    'Users',
+    'Plex',
+    'Jellyfin',
+    'Navidrome',
+    'Services',
+    'Metadata Providers',
+    'Network',
+    'Notifications',
+    'Jobs & Cache',
+    'Logs',
+    'About',
+  ]) {
+    const tab = button(page.locator('main'), label);
+    stage('settings ' + label);
+    await tab.click();
+    await page.locator('main .loading').first().waitFor({ state: 'hidden' });
+    await scan(page, 'settings ' + label, [320, 1280]);
+  }
+  await activate(nav, 'My account');
+  await page.getByLabel('Display name').fill('Music fan');
+  await page.getByLabel('Language', { exact: true }).selectOption('es');
+  await activate(page, 'Save profile');
+  await button(nav, 'Descubrir').waitFor();
+  await scan(page, 'Spanish profile', [320, 1280]);
+  await page.getByLabel('Idioma', { exact: true }).selectOption('ar');
+  await activate(page, 'Guardar perfil');
+  await button(nav, 'استكشف').waitFor();
+  await scan(page, 'RTL profile', [320, 1280]);
+  await activate(nav, 'استكشف');
+  await page.locator('.music-card.album').first().waitFor();
+  await scan(page, 'RTL discover', [320, 1280]);
+  await page.context().close();
+}
 async function main() {
   const browser = await engine.launch({ headless: true });
   try {
@@ -510,6 +680,12 @@ async function main() {
       }),
     );
     stage('start fixture');
+    const sample = await beta(true, true);
+    try {
+      await parity(browser);
+    } finally {
+      await sample.stop();
+    }
     const server = await beta(true);
     try {
       await walk(browser, server);

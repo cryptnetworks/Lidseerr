@@ -1,5 +1,6 @@
 import { setTimeout as pause } from 'node:timers/promises';
 import { posix, win32 } from 'node:path';
+import type { Preset } from './request-presets.mts';
 import { albumStatus } from './album-status.mts';
 import { fields, rows } from './media.mts';
 import type { Read } from './service.mts';
@@ -8,6 +9,8 @@ export type SubmissionTarget = {
   group: string;
   artist: string;
   localId?: number;
+  preset?: Preset;
+  edition?: { id: string; tracks: number };
   root: number;
   quality: number;
   metadata: number;
@@ -18,6 +21,24 @@ export type Write = (
 ) => Promise<unknown>;
 type Row = Record<string, unknown>;
 type Identity = { artist: Row; album: Row };
+// Error text from a provider can contain paths, secrets and internal hosts.
+// Store a fixed phase and expose only this static guidance to staff.
+export const preflightPhases = {
+  version:
+    'Could not confirm the supported Lidarr version. Check service health and compatibility.',
+  identity:
+    'Lidarr did not confirm one artist and release group for the approved target.',
+  profile:
+    'The release profile, file coverage or previous search requires review.',
+  edition:
+    'Verify the monitored edition, track count and existing artist settings.',
+  settings:
+    'Check the approved profiles, tags and accessible root folder in Lidarr.',
+  queue: 'Check for another search, refresh or download in the Lidarr queue.',
+  approval:
+    'The artist, monitoring state or delivery policy changed before submission.',
+};
+export type PreflightPhase = keyof typeof preflightPhases;
 function requireSafe(condition: unknown): asserts condition {
   if (!condition) throw Error('Submission requires review');
 }
@@ -210,7 +231,14 @@ async function assess(
     },
     target.metadata,
   );
-  if (status.state === 'imported') return 'finished' as const;
+  if (status.state === 'imported') {
+    requireSafe(
+      !target.edition ||
+        (target.edition.id === status.releaseMbid &&
+          target.edition.tracks === status.expected),
+    );
+    return 'finished' as const;
+  }
   requireSafe(
     status.state === 'missing' &&
       status.profile === 'allowed' &&
@@ -309,7 +337,9 @@ export async function submitAlbum(
   read: Read,
   write: Write,
   target: SubmissionTarget,
+  stopped?: (phase: PreflightPhase) => void,
 ): Promise<'finished' | 'submitted' | 'review'> {
+  let phase: PreflightPhase = 'identity';
   try {
     target = {
       ...target,
@@ -317,21 +347,40 @@ export async function submitAlbum(
       artist: mbid(target.artist),
     };
     requireSafe([target.root, target.quality, target.metadata].every(positive));
+    phase = 'version';
     const status = fields(await read('system/status'));
     requireSafe(status.appName === 'Lidarr' && status.version === '3.1.6.5079');
+    phase = 'identity';
     const local = await localIdentity(read, target);
+    requireSafe(!target.preset || !local);
     const { album, artist } = local ?? (await remoteState(read, target));
+    phase = 'profile';
     const profile = await assess(read, target, album, !!local);
     if (profile === 'finished') return 'finished';
+    phase = 'edition';
     const before = local && (await localState(read, local));
     const release = before?.release ?? selected(album);
+    if (target.edition) {
+      const monitored = single(
+        rows(album.releases).filter((r) => r.monitored === true),
+      );
+      requireSafe(
+        mbid(monitored.foreignReleaseId) === mbid(target.edition.id) &&
+          monitored.trackCount === target.edition.tracks,
+      );
+    }
+    const tags = target.preset?.tag ? [target.preset.tag] : [];
+    phase = 'settings';
     const config = await settings(read, target, before?.artist);
+    phase = 'queue';
     await idle(read, album.id, artist.id);
+    phase = 'approval';
     let artistId = artist.id;
     if (before) {
       requireSafe(album.monitored === false);
       await write('album/monitor', { albumIds: [album.id], monitored: true });
     } else {
+      phase = 'profile';
       const status = single(
         rows(album.releases).filter((r) => r.monitored),
       ).status;
@@ -343,7 +392,9 @@ export async function submitAlbum(
       requireSafe(typeof status === 'string' && rule.allowed === true);
       // Metadata lookups can be slow. An artist added in the meantime must
       // never receive an artist-wide POST using the server defaults.
+      phase = 'identity';
       requireSafe(!(await localIdentity(read, target)));
+      phase = 'settings';
       const added = fields(
         await write('artist', {
           foreignArtistId: target.artist,
@@ -351,7 +402,7 @@ export async function submitAlbum(
           rootFolderPath: config.root,
           qualityProfileId: target.quality,
           metadataProfileId: target.metadata,
-          tags: [],
+          tags,
           monitored: true,
           monitorNewItems: 'none',
           addOptions: {
@@ -388,7 +439,7 @@ export async function submitAlbum(
           after.artist.metadataProfileId === target.metadata &&
           after.artist.qualityProfileId === target.quality &&
           Array.isArray(after.artist.tags) &&
-          !after.artist.tags.length &&
+          JSON.stringify(after.artist.tags) === JSON.stringify(tags) &&
           path(after.artist.path).startsWith(config.directory + '/'),
       );
     }
@@ -400,6 +451,7 @@ export async function submitAlbum(
     await search(read, write, after.album.id);
     return 'submitted';
   } catch {
+    stopped?.(phase);
     return 'review';
   }
 }
