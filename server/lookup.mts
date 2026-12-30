@@ -180,6 +180,27 @@ export async function lookupArtist(
   ];
 }
 
+// MusicBrainz supplies identifiers for discovery only. The requestable
+// record, artist credit and local library references must all come from Lidarr.
+export async function matchReleaseGroup(
+  read: Read,
+  group: string,
+  artist: string,
+): Promise<Music> {
+  const candidates = await load(read, 'album/lookup', {
+    term: 'mbid:' + identity(group),
+  });
+  if (candidates.length === 1) {
+    const fresh = album(candidates[0]);
+    if (fresh.mbid === group && fresh.artistMbid === identity(artist))
+      return fresh;
+  }
+  throw new ApiError(
+    409,
+    'Lidarr could not confirm a unique match for this artist and album.',
+  );
+}
+
 // A request must still match the exact credit and release group when it leaves
 // the discovery cache. Never use a free-text match as the submission target.
 export async function refreshSelection(read: Read, item: Music) {

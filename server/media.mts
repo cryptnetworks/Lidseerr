@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { Source, Music, Shelf } from '../shared/contracts.mts';
 import {
-  canonicalDockerAddress,
+  canonicalNamedAddress,
   serviceDestination,
   secret,
 } from './remote.mts';
-import { DockerPeerError, serviceRequest } from './service-request.mts';
+import { ServiceDnsError, serviceRequest } from './service-request.mts';
 
 export type Library = {
   name: Source;
@@ -65,12 +65,14 @@ function client(
   key: string,
   http: boolean,
   timeout?: () => number,
+  publicHost = '',
 ) {
   const base = serviceDestination(
     name,
     address.replace(/\/?$/, '/'),
     key,
     http,
+    publicHost,
   );
   const nav = name === 'Navidrome';
   async function send(
@@ -117,6 +119,7 @@ function client(
       timeout?.() ?? 12000,
       image ? 2_000_000 : 4_000_000,
       body ? { method: 'POST', body } : undefined,
+      publicHost,
     );
     return data;
   }
@@ -149,8 +152,16 @@ export function mediaLibrary(
   section = '',
   http = false,
   timeout?: () => number,
+  publicHost = '',
 ): Library {
-  const { get, send, nav } = client(name, address, key, http, timeout);
+  const { get, send, nav } = client(
+    name,
+    address,
+    key,
+    http,
+    timeout,
+    publicHost,
+  );
   if (!nav && !libraryId(name, section))
     throw Error('Set a valid music library ID for ' + name);
   async function browse(query: string, artist: string) {
@@ -320,12 +331,12 @@ function versionNumber(raw: unknown) {
   return parsed[1];
 }
 
-export function mediaScope(name: Provider, address: string) {
+export function mediaScope(name: Provider, address: string, publicHost = '') {
   const base =
-    canonicalDockerAddress(name, address) ??
+    canonicalNamedAddress(name, address) ??
     new URL(address.replace(/\/?$/, '/')).href;
   return createHash('sha256')
-    .update(JSON.stringify([name, base]))
+    .update(JSON.stringify([name, publicHost ? 'public:' + base : base]))
     .digest('hex');
 }
 
@@ -336,11 +347,12 @@ export function candidate(
   section: string,
   http: boolean,
   timeout?: () => number,
+  publicHost = '',
 ): MediaCandidate {
-  const { get } = client(name, url, key, http, timeout);
+  const { get } = client(name, url, key, http, timeout, publicHost);
   const defaultId = libraryId(name, section);
   if (section && !defaultId) throw Error('Invalid library ID for ' + name);
-  const scope = mediaScope(name, url);
+  const scope = mediaScope(name, url, publicHost);
   async function inspect() {
     const libraries: Choice[] = [];
     const seen = new Set<string>();
@@ -413,7 +425,7 @@ export function candidate(
       try {
         return await inspect();
       } catch (error) {
-        if (error instanceof DockerPeerError) throw error;
+        if (error instanceof ServiceDnsError) throw error;
       }
       // Do not attach the upstream error. It may contain a key or private path.
       throw Error('Could not inspect ' + name + ' music libraries.');
@@ -422,7 +434,7 @@ export function candidate(
       const selected = libraryId(name, id);
       if (!selected || (defaultId && defaultId !== selected))
         throw Error('Invalid music library selection.');
-      return mediaLibrary(name, url, key, selected, http, timeout);
+      return mediaLibrary(name, url, key, selected, http, timeout, publicHost);
     },
   };
 }
@@ -443,10 +455,11 @@ export function mediaCandidates(
     result.push(
       create(
         name,
-        canonicalDockerAddress(name, url) ?? url,
+        canonicalNamedAddress(name, url) ?? url,
         file,
         section,
         env[prefix + '_ALLOW_PRIVATE_HTTP'] === '1',
+        env[prefix + '_PUBLIC_HTTPS_HOST'] ?? '',
       ),
     );
   }
@@ -459,6 +472,15 @@ function candidateFromFile(
   file: string,
   section: string,
   http: boolean,
+  publicHost = '',
 ) {
-  return candidate(name, url, secret(file), section, http);
+  return candidate(
+    name,
+    url,
+    secret(file),
+    section,
+    http,
+    undefined,
+    publicHost,
+  );
 }

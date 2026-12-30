@@ -58,6 +58,125 @@ const selection = (item: Music) => ({
   artist: item.artistMbid ?? '',
 });
 
+test('a MusicBrainz artist result requires an exact Lidarr release group and credit before a member can request it', async (t) => {
+  const [album, namesake] = (await previewRead('album/lookup', {
+    term: 'Winter Sky',
+  })) as {
+    foreignAlbumId: string;
+    artist: { foreignArtistId: string };
+  }[];
+  const group = album.foreignAlbumId,
+    artist = album.artist.foreignArtistId;
+  const credit = { id: artist, name: 'Soft Focus' };
+  const fetches = t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const url = new URL(input);
+    assert.equal(url.origin, 'https://musicbrainz.org');
+    if (url.pathname === '/ws/2/artist')
+      return Response.json({ artists: [credit] });
+    assert.equal(url.pathname, '/ws/2/release-group');
+    if (url.searchParams.has('query'))
+      return Response.json({ 'release-groups': [] });
+    assert.equal(url.searchParams.get('artist'), artist);
+    return Response.json({
+      'release-groups': [
+        {
+          id: group,
+          title: 'Different MusicBrainz title',
+          'primary-type': 'Album',
+          'artist-credit': [{ artist: credit }],
+        },
+      ],
+    });
+  });
+  let response = 'exact';
+  const terms: string[] = [];
+  const { db, post } = await fixture(t, async (route, params) => {
+    const result = await previewRead(route, params);
+    if (route !== 'album/lookup') return result;
+    terms.push(params?.term ?? '');
+    const [row] = result as (typeof album)[];
+    if (response === 'wrong artist')
+      return [
+        {
+          ...row,
+          artist: {
+            ...row.artist,
+            foreignArtistId: namesake.artist.foreignArtistId,
+          },
+        },
+      ];
+    if (response === 'duplicate') return [row, row];
+    return result;
+  });
+  db.exec(
+    "UPDATE users SET role='admin'; UPDATE metadata_settings SET search=1",
+  );
+  const { check, revision } = (
+    await post('setup/check', { source: 'Lidarr' })
+  ).json();
+  const saved = await post('setup/save', {
+    source: 'Lidarr',
+    check,
+    revision: String(revision),
+    root: '1',
+    quality: '1',
+    metadata: '1',
+    library: '',
+  });
+  assert.equal(saved.statusCode, 200, saved.body);
+  db.exec("UPDATE users SET role='listener'");
+  const search = await post('metadata/search', {
+    query: credit.name,
+    artist: '',
+  });
+  assert.equal(search.statusCode, 200, search.body);
+  const browse = await post('metadata/search', {
+    query: '',
+    artist: search.json().shelves[0].items[0].id,
+  });
+  assert.equal(browse.statusCode, 200, browse.body);
+  const external = selection(browse.json().shelves[0].items[0]);
+  assert.deepEqual(external, { source: 'Lidarr', id: group, group, artist });
+  assert.equal(fetches.mock.callCount(), 3);
+  const match = (id = group) => post('metadata/match', { group: id, artist });
+  assert.equal((await match(namesake.foreignAlbumId)).statusCode, 409);
+  assert.deepEqual(terms, []);
+  for (const invalid of ['wrong artist', 'duplicate']) {
+    response = invalid;
+    const rejected = await match();
+    assert.equal(rejected.statusCode, 409, rejected.body);
+    assert.equal(
+      (await post('requests/create', { ...external, follow: '' })).statusCode,
+      404,
+    );
+  }
+  response = 'exact';
+  const matched = await match();
+  assert.equal(matched.statusCode, 200, matched.body);
+  assert.equal(matched.json().title, 'Winter Sky');
+  const request = { ...selection(matched.json()), follow: '' };
+  const created = await post('requests/create', request);
+  assert.equal(created.statusCode, 200, created.body);
+  assert.equal(created.json().active.decision, 'pending');
+  // Two rejected matches, one exact match and a fresh check at request time.
+  assert.deepEqual(terms, Array(4).fill('mbid:' + group));
+  assert.deepEqual(
+    {
+      ...db
+        .prepare(
+          'SELECT releaseGroup,artistMbid,title,lidarrAlbumId FROM album_snapshots',
+        )
+        .get(),
+    },
+    {
+      releaseGroup: group,
+      artistMbid: artist,
+      title: 'Winter Sky',
+      lidarrAlbumId: 10,
+    },
+  );
+});
+
 test('Discover through approval uses fresh identity and coverage, and a saved read connection leaves delivery paused', async (t) => {
   let changed = false;
   const { db, post, discover, app, headers } = await fixture(

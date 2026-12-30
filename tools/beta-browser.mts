@@ -10,6 +10,7 @@ import {
   type Page,
 } from 'playwright';
 import { token } from '../server/database.mts';
+import type { Music, SetupStatus } from '../shared/contracts.mts';
 import { beta, origin } from './beta.mts';
 
 const name = process.argv[2];
@@ -205,6 +206,61 @@ async function signup(page: Page, username: string) {
   await password.press('Enter');
   return secret;
 }
+
+// The disposable server blocks connection tests. Expose the Plex editor
+// only in this page so we can check the request before it is rejected.
+async function connectionConsent(page: Page) {
+  await page.route(
+    origin + '/api/v1/setup',
+    async (route) => {
+      const response = await route.fetch();
+      const setup: SetupStatus = await response.json();
+      setup.services.find((s) => s.name === 'Plex')!.connection = {
+        url: '',
+        managed: false,
+        locked: false,
+        allowHttp: false,
+      };
+      await route.fulfill({ response, json: setup });
+    },
+    { times: 1 },
+  );
+  await signup(page, 'operator');
+  await activate(page, 'Continue');
+  stage('public domain approval');
+  const host = page.getByLabel('Hostname or IP Address');
+  const secret = page.getByLabel('Plex token', { exact: true });
+  const approval = page.getByLabel(/Allow public HTTPS/);
+  await host.fill('https://Music.Example.com');
+  check(
+    (await page.getByLabel('Port', { exact: true }).inputValue()) === '443',
+    'HTTPS proxy port',
+  );
+  check(!(await approval.isChecked()), 'private DNS by default');
+  await approval.check();
+  await secret.fill(token());
+  await page.getByLabel('URL Base', { exact: true }).fill('/library');
+  check(
+    !(await approval.isChecked()) && !(await secret.inputValue()),
+    'edit clears consent and token',
+  );
+  await approval.check();
+  await secret.fill(token());
+  const response = page.waitForResponse(origin + '/api/v1/setup/connection');
+  await activate(page, 'Test connection');
+  const rejected = await response;
+  const data = rejected.request().postDataJSON();
+  check(
+    rejected.status() === 403 &&
+      data.publicHost === 'music.example.com' &&
+      data.url === 'https://music.example.com/library' &&
+      data.allowHttp === '0',
+    'public consent matches the tested HTTPS name',
+  );
+  check(!(await secret.inputValue()), 'test clears token');
+  await activate(page, 'Back');
+}
+
 async function walk(
   browser: Browser,
   server: Awaited<ReturnType<typeof beta>>,
@@ -215,7 +271,7 @@ async function walk(
   await admin.goto(origin);
   await button(admin, 'Create administrator').waitFor();
   await scan(admin, 'registration');
-  await signup(admin, 'operator');
+  await connectionConsent(admin);
   await server.control('down');
   await activate(admin, 'Test connection');
   await admin
@@ -247,6 +303,58 @@ async function walk(
   const listenerPassword = await signup(member, 'listener');
   await member.locator('.music-card').first().waitFor();
   await scan(member, 'Discover');
+  // Exercise explicit provider selection against a browser fixture. The
+  // server integration tests separately drive the real client with fake HTTP.
+  let searched = 0;
+  const searchPath = origin + '/api/v1/metadata/search';
+  const matchPath = origin + '/api/v1/metadata/match';
+  const mock = { headers: { 'cache-control': 'no-store' } };
+  await member.route(searchPath, async (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ ...mock, json: { enabled: true } });
+    searched++;
+    check(
+      route.request().postDataJSON().query === 'Winter Sky',
+      'explicit MusicBrainz query',
+    );
+    return route.fulfill({
+      ...mock,
+      json: { shelves: [{ title: 'Albums', items: [catalogAlbum] }] },
+    });
+  });
+  await member.route(matchPath, async (route) => {
+    const { group, artist } = route.request().postDataJSON();
+    check(
+      !!catalogAlbum &&
+        group === catalogAlbum.mbid &&
+        artist === catalogAlbum.artistMbid,
+      'release group and artist',
+    );
+    return route.fulfill({ ...mock, json: catalogAlbum });
+  });
+  await activate(member, 'Request music');
+  const title = member.getByRole('searchbox', {
+    name: 'Find an artist or album',
+  });
+  await title.fill('Winter Sky');
+  const catalog = member.waitForResponse(origin + '/api/v1/discover');
+  await activate(member, 'Search Lidarr');
+  const catalogAlbum: Music = (await (await catalog).json()).shelves[0]
+    .items[0];
+  await member.locator('.music-card.album').first().waitFor();
+  await scan(member, 'Request music');
+  check(!searched, 'no implicit MusicBrainz search');
+  await activate(member, 'Search MusicBrainz');
+  await text(member, 'MusicBrainz results for “Winter Sky”');
+  await member.locator('.music-card.album').first().click();
+  const matched = member.getByRole('dialog', { name: 'Winter Sky' });
+  await button(matched, 'Request album').waitFor();
+  check(searched === 1, 'one MusicBrainz query');
+  await activate(matched, 'Close album');
+  await member.locator('dialog').waitFor({ state: 'detached' });
+  await member.unroute(searchPath);
+  await member.unroute(matchPath);
+  await activate(member, 'Back');
   const search = member.getByRole('searchbox');
   await search.fill('No Matching Album');
   await search.press('Enter');

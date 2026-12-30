@@ -4,54 +4,82 @@ import https from 'node:https';
 import { BlockList, isIPv4 } from 'node:net';
 import os from 'node:os';
 import type { Source } from '../shared/contracts.mts';
-import { dockerName } from '../shared/service-address.mts';
+import {
+  dockerName,
+  publicServiceHost,
+  serviceHostname,
+} from '../shared/service-address.mts';
+import { publicIPv4 } from './public-ip.mts';
 import { boundedBytes, bytes } from './remote.mts';
 
 const dockerDNS = '127.0.0.11';
 const privateV4 = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 
-export class DockerPeerError extends Error {
+type Scope = 'Docker' | 'private' | 'public';
+
+export class ServiceDnsError extends Error {
+  readonly scope: Scope;
+
+  constructor(message: string, scope: Scope = 'Docker') {
+    super(message);
+    this.scope = scope;
+  }
+
   hint(source: Source) {
+    if (this.scope === 'public')
+      return `The approved ${source} domain must use HTTPS and resolve only to public IPv4 addresses. Check DNS on the Lidseerr server.`;
+    if (this.scope === 'private')
+      return `${source} must resolve to one private IPv4 address other than Lidseerr’s own. For a public server, use HTTPS and approve the exact domain.`;
     return `Docker must resolve ${dockerName(source)} to one private container on a shared network. Check the service name and network.`;
   }
 }
 
-// Only the fixed service name in Docker's embedded DNS is eligible. Never
-// ask a host resolver to expand search domains or select an alternate peer.
-export async function dockerPeer(
-  source: Source,
-  signal: AbortSignal,
-): Promise<string> {
+export function dockerPeer(source: Source, signal: AbortSignal) {
+  return resolvePeer(dockerName(source), signal, 'Docker');
+}
+
+// Query the exact name in DNS without expanding search domains. The built-in
+// Docker names stay restricted to Docker DNS and an attached private subnet.
+async function resolvePeer(host: string, signal: AbortSignal, scope: Scope) {
   signal.throwIfAborted();
-  if (!dns.getServers().includes(dockerDNS))
-    throw new DockerPeerError('Docker DNS unavailable');
+  const docker = scope === 'Docker';
+  const servers = dns.getServers();
+  const unavailable = () =>
+    new ServiceDnsError(scope + ' DNS unavailable', scope);
+  if (!servers.length || (docker && !servers.includes(dockerDNS)))
+    throw unavailable();
   const resolver = new dns.Resolver({ timeout: 2000, tries: 1 });
-  resolver.setServers([dockerDNS]);
   const cancel = () => resolver.cancel();
   signal.addEventListener('abort', cancel, { once: true });
   let answers: string[];
   try {
-    answers = await resolver.resolve4(dockerName(source));
+    resolver.setServers(docker ? [dockerDNS] : servers);
+    answers = await resolver.resolve4(host);
   } catch {
-    throw new DockerPeerError('Docker DNS unavailable');
+    throw unavailable();
   } finally {
     signal.removeEventListener('abort', cancel);
     signal.throwIfAborted();
   }
   const [peer] = answers;
-  if (answers.length !== 1 || !isIPv4(peer) || !privateV4.test(peer))
-    throw new DockerPeerError('Invalid Docker peer');
-  const attached = new BlockList();
+  const invalid = () =>
+    new ServiceDnsError('Invalid ' + scope + ' peer', scope);
+  // A public HTTPS domain may have several A records. Validate the entire
+  // set, including non-selected addresses, before pinning the first one.
+  if (scope === 'public') {
+    if (!answers.length || !answers.every(publicIPv4)) throw invalid();
+  } else if (answers.length !== 1 || !isIPv4(peer) || !privateV4.test(peer))
+    throw invalid();
+  const attached = docker ? new BlockList() : undefined;
   for (const network of Object.values(os.networkInterfaces())) {
     for (const nic of network ?? []) {
-      if (nic.family !== 'IPv4' || nic.internal) continue;
-      if (nic.address === peer)
-        throw new DockerPeerError('Invalid Docker peer');
-      if (nic.cidr && privateV4.test(nic.address))
+      if (nic.family !== 'IPv4') continue;
+      if (answers.includes(nic.address)) throw invalid();
+      if (attached && !nic.internal && nic.cidr && privateV4.test(nic.address))
         attached.addSubnet(nic.address, Number(nic.cidr.split('/')[1]));
     }
   }
-  if (!attached.check(peer)) throw new DockerPeerError('Invalid Docker peer');
+  if (attached && !attached.check(peer)) throw invalid();
   return peer;
 }
 
@@ -63,6 +91,7 @@ export function lidarrRequest(
   timeout: number,
   max: number,
   write?: Write,
+  publicHost = '',
 ) {
   return serviceRequest(
     'Lidarr',
@@ -74,11 +103,12 @@ export function lidarrRequest(
     timeout,
     max,
     write,
+    publicHost,
   );
 }
 
 // Callers validate the base with serviceDestination and allowlist the route.
-// Apply the same deadline and byte limit to private IPs and Docker peers.
+// Apply the same deadline and byte limit to literal and named destinations.
 export async function serviceRequest(
   source: Source,
   url: URL,
@@ -86,9 +116,19 @@ export async function serviceRequest(
   timeout: number,
   max: number,
   payload?: Write | { method: 'POST'; body: URLSearchParams },
+  publicHost = '',
 ) {
   const signal = AbortSignal.timeout(timeout);
+  if (
+    publicHost &&
+    (url.protocol !== 'https:' ||
+      url.hostname !== publicHost ||
+      publicServiceHost(source, publicHost) !== publicHost)
+  )
+    throw new ServiceDnsError('Invalid public service destination', 'public');
   if (isIPv4(url.hostname)) {
+    if (url.hostname !== '127.0.0.1' && !privateV4.test(url.hostname))
+      throw new ServiceDnsError('Invalid private service address', 'private');
     const response = await fetch(url, {
       redirect: 'error',
       signal,
@@ -101,11 +141,14 @@ export async function serviceRequest(
     };
   }
 
-  if (url.hostname !== dockerName(source))
-    throw new DockerPeerError('Invalid Docker service name');
+  const host = serviceHostname(source, url.hostname);
+  if (!host) throw new ServiceDnsError('Invalid service hostname', 'private');
   // Connect once to the checked literal. Preserve Host and certificate name
   // for TLS, with no second DNS lookup, connection reuse, or redirect.
-  const peer = await dockerPeer(source, signal);
+  const peer =
+    host === dockerName(source)
+      ? await dockerPeer(source, signal)
+      : await resolvePeer(host, signal, publicHost ? 'public' : 'private');
   const client = url.protocol === 'https:' ? https : http;
   const response = await new Promise<http.IncomingMessage>(
     (resolve, reject) => {
@@ -114,6 +157,7 @@ export async function serviceRequest(
           hostname: peer,
           port: url.port || (url.protocol === 'https:' ? 443 : 80),
           servername: url.hostname,
+          rejectUnauthorized: true,
           path: url.pathname + url.search,
           method: payload?.method ?? 'GET',
           headers: { ...headers, Host: url.host },

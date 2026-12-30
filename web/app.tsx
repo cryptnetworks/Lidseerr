@@ -312,6 +312,7 @@ function Shell({
     staff = session.user.role !== 'listener';
   const [source, select] = useState<Source>();
   const [term, setTerm] = useState('');
+  const [requesting, setRequesting] = useState(false);
   const [visit, bump] = useState(0);
   const [setupSource, configure] = useState<Source>();
   const [linkedRequest, link] = useState<number>();
@@ -379,6 +380,7 @@ function Shell({
       select(undefined);
     configure(undefined);
     link(requestId);
+    setRequesting(false);
     setTerm(music);
     bump((value) => value + 1);
     choose(n);
@@ -546,6 +548,11 @@ function Shell({
           source={source}
           select={select}
           term={term}
+          requesting={requesting}
+          requestMusic={() => {
+            navigate(0);
+            setRequesting(true);
+          }}
           clear={() => navigate(0)}
           accountsChanged={reloadAccounts}
           inbox={inbox}

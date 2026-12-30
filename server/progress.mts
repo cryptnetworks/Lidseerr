@@ -14,7 +14,7 @@ import { digest, transaction } from './database.mts';
 import { fields, rows } from './media.mts';
 import { notifyProgress } from './notifications.mts';
 import { preferences } from './preferences.mts';
-import { canonicalDockerAddress } from './remote.mts';
+import { canonicalNamedAddress, serviceIdentity } from './remote.mts';
 import { assistance, type Read, type Hold, type Queue } from './service.mts';
 
 function interval(schedule: Preferences, finished: boolean) {
@@ -369,7 +369,7 @@ function record(
     history('removed');
 }
 
-type Integration = { read: Read; base: string };
+type Integration = { read: Read; base: string; publicHost?: string };
 export function progressMonitor(
   db: DatabaseSync,
   lidarr: Integration | undefined,
@@ -381,7 +381,7 @@ export function progressMonitor(
     return (
       c &&
       lidarr &&
-      item.scope === digest(lidarr.base) &&
+      item.scope === digest(serviceIdentity(lidarr)) &&
       item.scope === c.scope &&
       item.revision === c.revision
     );
@@ -401,7 +401,7 @@ export function progressMonitor(
       return (shared ??= assistance(
         db,
         lidarr.read,
-        lidarr.base,
+        serviceIdentity(lidarr),
         '@worker',
       ).queue());
     };
@@ -428,7 +428,7 @@ export function progressMonitor(
           result = await observe(
             db,
             lidarr.read,
-            lidarr.base,
+            serviceIdentity(lidarr),
             item,
             before,
             queue,
@@ -445,7 +445,12 @@ export function progressMonitor(
         }
         if (!valid(item)) result = undefined;
         if (result?.hold && result.download && lidarr) {
-          const store = assistance(db, lidarr.read, lidarr.base, actor);
+          const store = assistance(
+            db,
+            lidarr.read,
+            serviceIdentity(lidarr),
+            actor,
+          );
           store.save(
             result.download,
             result.hold,
@@ -516,12 +521,17 @@ export function registerProgress(
   });
   function snapshot(admin: boolean) {
     if (!lidarr) return { configured: false, cards: [] };
-    const cards = assistance(db, lidarr.read, lidarr.base, 'read').list();
+    const cards = assistance(
+      db,
+      lidarr.read,
+      serviceIdentity(lidarr),
+      'read',
+    ).list();
     return {
       configured: true,
       cards,
-      // A browser could resolve this single-label service on another network.
-      ...(admin && !canonicalDockerAddress('Lidarr', lidarr.base)
+      // A browser could resolve this service name on another network.
+      ...(admin && !canonicalNamedAddress('Lidarr', lidarr.base)
         ? { lidarr: lidarr.base }
         : {}),
     };
@@ -578,7 +588,7 @@ export function registerProgress(
         const service = assistance(
           db,
           active.read,
-          active.base,
+          serviceIdentity(active),
           user.username,
           () => {
             authorize(req, 'admin');

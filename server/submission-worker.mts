@@ -4,7 +4,7 @@ import { transaction } from './database.mts';
 import { notifyProgress } from './notifications.mts';
 import { claim } from './jobs.mts';
 import { fields, rows } from './media.mts';
-import { canonicalDockerAddress, serviceDestination } from './remote.mts';
+import { canonicalNamedAddress, serviceDestination } from './remote.mts';
 import { lidarrRequest } from './service-request.mts';
 import {
   submitAlbum,
@@ -53,11 +53,12 @@ export function submissionWriter(
   key: string,
   http: boolean,
   approved: string,
+  publicHost = '',
 ): Write {
-  const url = serviceDestination('Lidarr', base, key, http);
+  const url = serviceDestination('Lidarr', base, key, http, publicHost);
   assertSafe(
-    (canonicalDockerAddress('Lidarr', base) ?? base) ===
-      (canonicalDockerAddress('Lidarr', approved) ??
+    (canonicalNamedAddress('Lidarr', base) ?? base) ===
+      (canonicalNamedAddress('Lidarr', approved) ??
         approved.replace(/\/?$/, '/')),
   );
   return async (route, payload) => {
@@ -103,6 +104,7 @@ export function submissionWriter(
         method: route === 'album/monitor' ? 'PUT' : 'POST',
         body: JSON.stringify(payload),
       },
+      publicHost,
     );
     return data.length ? JSON.parse(data.toString()) : null;
   };

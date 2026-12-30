@@ -1,5 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { lookup, lookupArtist, validSearch } from './lookup.mts';
+import {
+  lookup,
+  lookupArtist,
+  matchReleaseGroup,
+  validSearch,
+} from './lookup.mts';
 import { albumStatus } from './album-status.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type {
@@ -235,6 +240,8 @@ export function lidarrCatalog(read: Read, onRefresh?: () => void) {
     library,
     artworkRead,
     search: (q: string) => lookup(read, q),
+    match: (group: string, artist: string) =>
+      matchReleaseGroup(read, group, artist),
     discography,
     check,
   };
@@ -479,6 +486,17 @@ export function registerDiscover(
       };
     },
   );
+  async function match(group: string, artist: string, valid: () => boolean) {
+    const source = lidarr;
+    if (!source) throw new ApiError(409, 'Connect Lidarr to request music.');
+    const item = await bounded(() => source.match(group, artist));
+    if (!valid() || source !== lidarr)
+      throw new ApiError(409, 'Library changed. Refresh Discover.');
+    // Do not forward upstream art identifiers as image URLs.
+    const result = { ...item, art: undefined };
+    remember(albums, albumKey(item.id, group, artist), result);
+    return result;
+  }
   function resolveAlbum({ source, id, group, artist }: Record<string, string>) {
     if (source !== 'Lidarr' || !safeId(id))
       throw new ApiError(400, 'Invalid album selection.');
@@ -629,6 +647,7 @@ export function registerDiscover(
     removeLibrary: (name: Source) => changeLibrary(name),
     replaceLibrary: (library: Library) => changeLibrary(library.name, library),
     resolveAlbum,
+    match,
     bounded,
     lastRead,
   };

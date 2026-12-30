@@ -381,8 +381,8 @@ aside .brand {
 }
 nav {
   display: grid;
-  gap: 16px;
-  margin-top: 32px;
+  gap: 6px;
+  margin-top: 20px;
 }
 nav button,
 .popup button,
@@ -395,8 +395,8 @@ nav button,
 .popup button {
   justify-content: flex-start;
   gap: 12px;
-  padding: 8px;
-  font-size: 18px;
+  padding: 11px 12px;
+  font-size: 16px;
   line-height: 24px;
 }
 nav svg,
@@ -416,10 +416,21 @@ header {
   z-index: 3;
   inset: 0 0 auto 256px;
   height: 64px;
-  padding: 0 16px;
+  padding: 0 clamp(16px, 2.25vw, 34px);
   display: flex;
   align-items: center;
   gap: 16px;
+}
+aside nav button:not([aria-current]) {
+  color: var(--dim);
+  font-weight: 500;
+}
+aside nav svg {
+  color: #b5bed1;
+  width: 21px;
+}
+aside nav [aria-current] svg {
+  color: white;
 }
 .scrolled {
   background: #374151cc;
@@ -489,7 +500,7 @@ header {
 .shell main {
   max-width: 1440px;
   margin: auto;
-  padding: 64px 16px 80px;
+  padding: 68px clamp(16px, 2.25vw, 34px) 80px;
 }
 .mobile,
 .hamburger,
@@ -605,7 +616,7 @@ header {
   gap: 12px;
 }
 .discover-top {
-  margin: 18px 0 22px;
+  margin: 18px 0 26px;
   flex-wrap: wrap;
 }
 .discover-top h1 {
@@ -613,9 +624,62 @@ header {
   margin: 0;
   flex: 1;
 }
-.discover-top > button {
+.discover-top > button[aria-label='Back'] {
   padding: 8px;
 }
+.discover-top .primary {
+  white-space: nowrap;
+  padding: 10px 16px;
+  font-weight: 600;
+  border-color: #818cf880;
+  box-shadow: 0 3px 12px #312e8138;
+}
+.request-search {
+  max-width: none;
+  padding: clamp(16px, 2.2vw, 30px);
+  gap: 12px;
+  background: linear-gradient(110deg, #242e43, #20273c 70%, #292950);
+  border: 1px solid #39455f;
+  border-radius: 12px;
+}
+.request-search label {
+  font-size: 18px;
+  font-weight: 650;
+}
+.request-search > div {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: stretch;
+}
+.request-search input {
+  flex: 1 1 235px;
+  margin: 0;
+  background: #111827;
+  min-height: 44px;
+}
+.request-search button {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+.request-search button:disabled {
+  cursor: default;
+}
+.request-search p,
+.search-caption {
+  color: #c1cbe1;
+  font-size: 14px;
+}
+.search-caption {
+  margin: 24px 0 12px;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 800px) {
+  .request-search button {
+    flex-grow: 0;
+  }
+}
+
 .source {
   font-size: 14px;
   color: var(--dim);
@@ -689,6 +753,7 @@ header {
   grid-template-columns: repeat(auto-fill, minmax(var(--size), 1fr));
 }
 .music-card {
+  position: relative;
   display: block;
   padding: 0;
   border: 0;
@@ -748,11 +813,107 @@ header {
 .cover.artist {
   border-radius: 50%;
 }
-.cover svg {
-  width: 38%;
-  height: 38%;
-  color: #a5b4fc;
-  stroke-width: 1;
+.tone-0 {
+  --ink: #7c60c4;
+  --light: #ccafff;
+}
+.tone-1 {
+  --ink: #b44462;
+  --light: #fda4af;
+}
+.tone-2 {
+  --ink: #267875;
+  --light: #77e4c7;
+}
+.tone-3 {
+  --ink: #a74725;
+  --light: #fbbf89;
+}
+.tone-4 {
+  --ink: #3c61af;
+  --light: #9fd1f8;
+}
+.tone-5 {
+  --ink: #8c466d;
+  --light: #f9a8d4;
+}
+.tone-6 {
+  --ink: #256581;
+  --light: #80dbf0;
+}
+.tone-7 {
+  --ink: #876127;
+  --light: #fcd58a;
+}
+.cover {
+  background: linear-gradient(135deg, var(--ink), #172035 120%);
+  isolation: isolate;
+  container-type: inline-size;
+}
+.artist-initials {
+  font-weight: 700;
+  font-size: 31cqw;
+  letter-spacing: -0.06em;
+  padding-right: 0.06em;
+  text-shadow: 0 2px 16px #11182760;
+}
+.vinyl {
+  width: 76%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle,
+      #111827 2.5%,
+      var(--light) 3% 20%,
+      var(--ink) 20.5% 25%,
+      #090e18 26% 29%,
+      transparent 30%
+    ),
+    conic-gradient(
+      from 32deg,
+      #030817 3%,
+      #ffffff30 10%,
+      transparent 19%,
+      #040612 47%,
+      #ffffff38 59%,
+      transparent 69%,
+      #030817 98%
+    ),
+    repeating-radial-gradient(circle, #131829 0 2%, #242a3b 2% 3%);
+  box-shadow:
+    0 8px 16px #07091677,
+    0 0 0 2px #0f172a;
+}
+.card-action {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 6px;
+  border-radius: 20px;
+  background: #111827e6;
+  border: 1px solid #ffffff40;
+  font-size: 12px;
+  font-weight: 600;
+}
+.card-action svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2.4;
+}
+.card-action span {
+  display: none;
+}
+.music-card:is(:hover, :focus-visible) .card-action {
+  background: #4338ca;
+}
+@media (hover: hover) and (min-width: 760px) {
+  .music-card:is(:hover, :focus-visible) .card-action span {
+    display: inline;
+  }
 }
 .cover img {
   position: absolute;
@@ -811,6 +972,7 @@ header {
   padding: 12px 14px;
   margin-bottom: 18px;
   background: #312e814d;
+  border: 1px solid #818cf855;
   border-radius: 8px;
   line-height: 1.5;
   font-size: 14px;
@@ -916,8 +1078,12 @@ body:has(.discovery dialog[open]) {
   font-size: 17px;
   font-weight: 500;
 }
-.album-info .primary {
-  margin-top: 10px;
+.album-info .artist-link {
+  padding: 4px 0;
+  background: transparent;
+  border: none;
+  color: #c7d2fe;
+  font-weight: 600;
 }
 .album-body {
   padding: 0 var(--inset) var(--inset);
@@ -1048,13 +1214,17 @@ body:has(.discovery dialog[open]) {
     flex: 1 1 65%;
   }
   .album-info {
-    grid-template-columns: 1fr;
-    text-align: center;
-    gap: 16px;
+    grid-template-columns: minmax(66px, 26%) minmax(0, 1fr);
+    padding-top: 42px;
+    text-align: left;
+    gap: 14px;
   }
   .album-info .cover {
-    width: min(48vw, 180px);
+    width: 100%;
     margin: auto;
+  }
+  .album-action .primary {
+    width: 100%;
   }
   .album-check button {
     padding-inline: 10px;
@@ -1305,6 +1475,7 @@ body:has(.discovery dialog[open]) {
 .album-action {
   padding: 14px 16px;
   background: #312e814d;
+  border: 1px solid #818cf855;
   border-radius: 8px;
 }
 .album-action > div,
@@ -1584,6 +1755,7 @@ body:has(.discovery dialog[open]) {
 }
 .inbox-list li.unread {
   background: #312e814d;
+  border: 1px solid #818cf855;
   border-left-color: #818cf8;
 }
 .inbox-list h2 {

@@ -1,4 +1,3 @@
-import { dockerName } from '../shared/service-address.mts';
 import { preferences } from './preferences.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { SetupService, Source } from '../shared/contracts.mts';
@@ -16,12 +15,17 @@ import {
   validateConnection,
 } from './connection-store.mts';
 import { ApiError } from './auth.mts';
-import { canonicalDockerAddress, secret } from './remote.mts';
+import { canonicalNamedAddress, secret, serviceIdentity } from './remote.mts';
 import type { Read } from './service.mts';
 import type { Write } from './submission.mts';
 import { submissionWriter } from './submission-worker.mts';
 
-export type Integration = { base: string; read: Read; write?: Write };
+export type Integration = {
+  base: string;
+  publicHost?: string;
+  read: Read;
+  write?: Write;
+};
 type Client = Integration | MediaCandidate;
 type Description = NonNullable<SetupService['connection']>;
 export type StagedConnection = {
@@ -38,9 +42,10 @@ export type ConnectionSettings = {
     url: string,
     key: string,
     allowHttp: boolean,
+    publicHost?: string,
   ) => StagedConnection;
   disconnect: (name: Source) => () => void;
-  publish: (base: string) => boolean;
+  publish: (base: string, publicHost?: string) => boolean;
 };
 export type Slot = 'A' | 'B';
 type Slots = {
@@ -63,6 +68,7 @@ export function runtimeIntegrations(
     key: string,
     http: boolean,
     timeout?: () => number,
+    publicHost?: string,
   ) => Read,
   directory?: string,
 ) {
@@ -76,8 +82,9 @@ export function runtimeIntegrations(
       allowHttp: false,
       locked: false,
     };
+  const approvedHost = env.LIDARR_PUBLIC_HTTPS_HOST ?? '';
   const originalBase = env.LIDARR_URL
-    ? (canonicalDockerAddress('Lidarr', env.LIDARR_URL) ??
+    ? (canonicalNamedAddress('Lidarr', env.LIDARR_URL) ??
       env.LIDARR_URL.replace(/\/?$/, '/'))
     : undefined;
   const saved = (name: Source) =>
@@ -129,18 +136,30 @@ export function runtimeIntegrations(
   }
   let integration: Integration | undefined;
   if (configured) {
-    const { url: base, key, allowHttp } = configured;
+    const { url: base, key, allowHttp, publicHost = '' } = configured;
+    if (env.LIDARR_SUBMISSION_URL && publicHost !== approvedHost)
+      throw Error(
+        'Lidarr submission requires the same DNS approval as the saved connection.',
+      );
     // A UI edit can never create a submission capability. A separately
     // supplied write destination must match the saved URL on startup.
     integration = {
       base,
-      read: connect(base, key, allowHttp, timeout),
+      ...(publicHost && { publicHost }),
+      read: connect(base, key, allowHttp, timeout, publicHost),
       write: env.LIDARR_SUBMISSION_URL
-        ? submissionWriter(base, key, allowHttp, env.LIDARR_SUBMISSION_URL)
+        ? submissionWriter(
+            base,
+            key,
+            allowHttp,
+            env.LIDARR_SUBMISSION_URL,
+            publicHost,
+          )
         : undefined,
     };
     descriptions.set('Lidarr', {
       url: base,
+      ...(publicHost && { publicHost }),
       allowHttp,
       managed: true,
       locked: !!integration.write,
@@ -157,21 +176,32 @@ export function runtimeIntegrations(
       approved = env.LIDARR_SUBMISSION_URL;
     const make = (key: string): Integration => ({
       base,
-      read: connect(base, key, http, timeout),
-      write: approved ? submissionWriter(base, key, http, approved) : undefined,
+      ...(approvedHost && { publicHost: approvedHost }),
+      read: connect(base, key, http, timeout, approvedHost),
+      write: approved
+        ? submissionWriter(base, key, http, approved, approvedHost)
+        : undefined,
     });
     descriptions.set('Lidarr', {
       url: base,
+      ...(approvedHost && { publicHost: approvedHost }),
       managed: false,
       allowHttp: http && base.startsWith('http:'),
       locked: !!approved,
     });
     // Long-lived workers retain the wrapper, never a superseded key.
-    let active = provision('Lidarr', digest(base), file, make, (next) => {
-      active = next;
-    });
+    let active = provision(
+      'Lidarr',
+      digest(serviceIdentity({ base, publicHost: approvedHost })),
+      file,
+      make,
+      (next) => {
+        active = next;
+      },
+    );
     integration = {
       base,
+      ...(approvedHost && { publicHost: approvedHost }),
       read: (route, params) => active.read(route, params),
       write: active.write
         ? (route, payload) => active.write!(route, payload)
@@ -193,21 +223,31 @@ export function runtimeIntegrations(
     delete operator[prefix + '_KEY_FILE'];
     if (!config) continue;
     managed.push(
-      candidate(name, config.url, config.key, '', config.allowHttp, timeout),
+      candidate(
+        name,
+        config.url,
+        config.key,
+        '',
+        config.allowHttp,
+        timeout,
+        config.publicHost,
+      ),
     );
     descriptions.set(name, {
       url: config.url,
       allowHttp: config.allowHttp,
+      ...(config.publicHost && { publicHost: config.publicHost }),
       managed: true,
       locked: false,
     });
   }
   const candidates: MediaCandidate[] = mediaCandidates(
     operator,
-    (name, url, file, section, http) => {
-      const scope = mediaScope(name, url);
+    (name, url, file, section, http, publicHost) => {
+      const scope = mediaScope(name, url, publicHost);
       descriptions.set(name, {
         url: url.replace(/\/?$/, '/'),
+        ...(publicHost && { publicHost }),
         managed: false,
         allowHttp: http && url.startsWith('http:'),
         locked: !!section,
@@ -216,7 +256,7 @@ export function runtimeIntegrations(
         name,
         scope,
         file,
-        (key) => candidate(name, url, key, section, http, timeout),
+        (key) => candidate(name, url, key, section, http, timeout, publicHost),
         (next) => {
           candidates[candidates.findIndex((c) => c.name === name)] = next;
         },
@@ -232,36 +272,45 @@ export function runtimeIntegrations(
     input: string,
     key: string,
     allowHttp: boolean,
+    publicHost = '',
   ): StagedConnection {
     if (!directory || describe(name).locked)
       throw new ApiError(409, 'This service is pinned by the server operator.');
     let client: Client, url: string;
     try {
-      url = validateConnection(input, key, allowHttp, name);
+      url = validateConnection(input, key, allowHttp, name, publicHost);
       client =
         name === 'Lidarr'
-          ? { base: url, read: connect(url, key, allowHttp, timeout) }
-          : candidate(name, url, key, '', allowHttp, timeout);
+          ? {
+              base: url,
+              ...(publicHost && { publicHost }),
+              read: connect(url, key, allowHttp, timeout, publicHost),
+            }
+          : candidate(name, url, key, '', allowHttp, timeout, publicHost);
     } catch {
       throw new ApiError(
         400,
-        'Use a private IPv4 address or the Docker name ' +
-          dockerName(name) +
-          ', a valid port and a new service key. HTTP requires explicit approval.',
+        'Check the hostname, port and new service key. Public access requires approval for the exact HTTPS domain. HTTP requires private LAN approval.',
       );
     }
     return {
       client,
-      scope: 'read' in client ? digest(client.base) : client.scope,
+      scope: 'read' in client ? digest(serviceIdentity(client)) : client.scope,
       persist: () => {
         db.prepare('DELETE FROM disconnected_services WHERE source=?').run(
           name,
         );
-        return saveManaged(db, directory, name, { url, key, allowHttp });
+        return saveManaged(db, directory, name, {
+          url,
+          key,
+          allowHttp,
+          publicHost,
+        });
       },
       activate() {
         descriptions.set(name, {
           url,
+          ...(publicHost && { publicHost }),
           managed: true,
           allowHttp,
           locked: false,
@@ -298,7 +347,8 @@ export function runtimeIntegrations(
         describe,
         stage,
         disconnect,
-        publish: (base) => base === originalBase,
+        publish: (base, publicHost = '') =>
+          base === originalBase && approvedHost === publicHost,
       }
     : undefined;
   return { integration, candidates, rotations, settings };

@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Source } from '../shared/contracts.mts';
 import { runtimeIntegrations } from './credentials.mts';
+import { connection } from './server.mts';
 import { mediaScope } from './media.mts';
 import { digest, migrate, transaction } from './database.mts';
 import {
@@ -53,8 +54,10 @@ function fixture(t: TestContext) {
   const db = new DatabaseSync(dbPath);
   migrate(db, true);
   const files = () => readdirSync(folder).map((f) => join(folder, f));
-  const save = (data = config, source: Source = 'Lidarr') =>
-    transaction(db, () => saveManaged(db, dir, source, data));
+  const save = (
+    data: Parameters<typeof saveManaged>[3] = config,
+    source: Source = 'Lidarr',
+  ) => transaction(db, () => saveManaged(db, dir, source, data));
   const load = (source: Source = 'Lidarr') => loadManaged(db, dir, source);
   t.after(() => {
     if (db.isOpen) db.close();
@@ -124,6 +127,7 @@ test('only Lidarr accepts the exact Docker alias, with HTTP consent and explicit
   const { save, load } = fixture(t);
   for (const [input, expected] of [
     ['http://lidarr', 'http://lidarr:8686/'],
+    ['https://Lidarr', 'https://lidarr:8686/'],
     ['https://lidarr/music', 'https://lidarr:8686/music/'],
     ['http://lidarr:80/', 'http://lidarr:80/'],
     ['https://lidarr:443/music', 'https://lidarr:443/music/'],
@@ -147,10 +151,10 @@ test('only Lidarr accepts the exact Docker alias, with HTTP consent and explicit
   for (const host of [
     'localhost',
     'plex',
-    'Lidarr',
     'lidarr.',
-    'lidarr.local',
-    'lidarr-1',
+    'lidarr..local',
+    'lidarr-',
+    'lidarr.' + key.toUpperCase() + '.net',
     '%6cidarr',
     'lidarr@10.0.0.2',
     'user@lidarr',
@@ -201,7 +205,7 @@ test('operator media aliases use the same scoped addresses and HTTP approval as 
       'plex',
       'jellyfin',
       'navidrome',
-      host + '.local',
+      host + '.localhost',
       host + '.',
       host + ':0',
       host + ':65536',
@@ -240,6 +244,117 @@ test('operator media aliases use the same scoped addresses and HTTP approval as 
       assert.notEqual(alternate.candidates[0].scope, scope);
     }
   }
+});
+
+test('custom names and FQDNs use canonical ports and exact public HTTPS approval', () => {
+  for (const [source, port] of [
+    ['Lidarr', 8686],
+    ['Plex', 32400],
+    ['Jellyfin', 8920],
+    ['Navidrome', 4533],
+  ] as const) {
+    const approve = (url: string, host = '', http = false) =>
+      validateConnection(url, key, http, source, host);
+    const host = 'music-1.example.org';
+    const url = 'https://' + host;
+    assert.equal(approve('https://Media-1'), 'https://media-1:' + port + '/');
+    assert.equal(approve('https://Media-1:443'), 'https://media-1:443/');
+    assert.equal(
+      approve('http://Media-1.local:80/root', '', true),
+      'http://media-1.local/root/',
+    );
+    assert.equal(approve('https://Music-1.EXAMPLE.org:443', host), url + '/');
+    assert.equal(approve(url + ':9443/Path', host), url + ':9443/Path/');
+    assert.equal(approve(url + '/Path'), url + '/Path/');
+    for (const invalid of [
+      'example.org',
+      'other.' + host,
+      '*.example.org',
+      host + '.',
+      host.toUpperCase(),
+      host + ':443',
+      host + '/path',
+      url,
+      ' ' + host,
+    ])
+      assert.throws(() => approve(url, invalid));
+    for (const ineligible of [
+      'music-1',
+      'music.home.arpa',
+      'music.lan',
+      'music.internal',
+      '10.2.3.4',
+      '8.8.8.8',
+    ])
+      assert.throws(() => approve('https://' + ineligible, ineligible));
+    assert.throws(() => approve('http://' + host, host, true));
+    assert.throws(() => approve(url, host, true));
+    assert.throws(() => approve(url + '.evil', host));
+    assert.throws(() => approve('https://' + host + '@evil.org', host));
+  }
+});
+
+test('public HTTPS operator variables scope each service independently from private DNS', (t) => {
+  const { db, dir, operator } = fixture(t);
+  for (const source of ['Lidarr', 'Plex', 'Jellyfin', 'Navidrome'] as const) {
+    const prefix = source.toUpperCase();
+    const host = source.toLowerCase() + '.example.org';
+    const url = 'https://' + host + '/music/';
+    const runtime = (approval?: string) =>
+      runtimeIntegrations(
+        db,
+        {
+          [prefix + '_URL']: url,
+          [prefix + '_KEY_FILE']: operator,
+          [prefix + '_PUBLIC_HTTPS_HOST']: approval,
+        },
+        connection,
+        dir,
+      );
+    assert.throws(() => runtime('another.example.org'));
+    const external = runtime(host);
+    const internal = runtime();
+    assert.equal(external.settings!.describe(source).publicHost, host);
+    assert.equal(internal.settings!.describe(source).publicHost, undefined);
+    const approved = external.settings!.stage(source, url, key, false, host);
+    const local = external.settings!.stage(source, url, key, false);
+    assert.notEqual(approved.scope, local.scope);
+    if (source === 'Lidarr') {
+      assert.equal(external.integration?.publicHost, host);
+      assert.equal(external.integration?.write, undefined);
+      assert.equal(external.settings!.publish(url, host), true);
+      assert.equal(external.settings!.publish(url), false);
+      assert.equal(internal.settings!.publish(url, host), false);
+      assert.equal(local.scope, digest(url));
+    } else {
+      assert.equal(external.candidates[0].scope, approved.scope);
+      assert.equal(internal.candidates[0].scope, local.scope);
+    }
+  }
+});
+
+test('Lidarr writing requires the same public or private policy as the saved credential', (t) => {
+  const { db, dir, save } = fixture(t);
+  const host = 'music.example.org';
+  const url = 'https://' + host + '/lidarr/';
+  const runtime = (publicHost = '', approved = url) =>
+    runtimeIntegrations(
+      db,
+      {
+        LIDARR_SUBMISSION_URL: approved,
+        LIDARR_PUBLIC_HTTPS_HOST: publicHost,
+      },
+      connection,
+      dir,
+    );
+  save({ ...config, url, publicHost: host }).committed();
+  assert.throws(() => runtime(), /DNS approval/);
+  assert.throws(() => runtime('other.example.org'), /DNS approval/);
+  assert.throws(() => runtime(host, 'https://' + host + '/elsewhere'));
+  assert.equal(typeof runtime(host).integration?.write, 'function');
+  save({ ...config, url, key: next.key }).committed();
+  assert.throws(() => runtime(host), /DNS approval/);
+  assert.equal(typeof runtime().integration?.write, 'function');
 });
 
 test('a staged Docker connection binds its key and scope to the exact saved port across restarts', (t) => {
@@ -350,6 +465,61 @@ test('rejects ambiguous URLs and invalid or embedded secrets with a fixed diagno
   assert.throws(() =>
     validateConnection('http://10.0.0.1', key, 'false' as unknown as boolean),
   );
+});
+
+test('the v8 migration keeps the original private credential path and defaults to no public consent', (t) => {
+  const { db, folder, files, load } = fixture(t);
+  db.exec(`
+    ALTER TABLE managed_connections DROP COLUMN publicHost;
+    ALTER TABLE metadata_settings DROP COLUMN search;
+    PRAGMA user_version=8;
+  `);
+  // Construct the v8 file independently of the current persistence code.
+  const credential = 'a'.repeat(64);
+  const url = 'http://lidarr:8686/';
+  const hash = digest(JSON.stringify(['Lidarr', url, 1, credential]));
+  const original = join(folder, 'Lidarr-' + hash + '.key');
+  mkdirSync(folder, { mode: 0o700 });
+  writeFileSync(original, key, { mode: 0o600 });
+  db.prepare('INSERT INTO managed_connections VALUES(?,?,?,?)').run(
+    'Lidarr',
+    url,
+    1,
+    credential,
+  );
+  migrate(db);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 9);
+  assert.equal(
+    db.prepare('SELECT publicHost FROM managed_connections').get()?.publicHost,
+    '',
+  );
+  assert.equal(
+    db.prepare('SELECT search FROM metadata_settings').get()?.search,
+    0,
+  );
+  assert.deepEqual(load(), { url, key, allowHttp: true });
+  assert.deepEqual(files(), [original]);
+});
+
+test('changing public consent in SQLite cannot repurpose a saved key for a different network', (t) => {
+  const { db, dir, save, load, files } = fixture(t);
+  const host = 'music.example.org';
+  const url = 'https://' + host + '/';
+  for (const publicHost of ['', host]) {
+    const saved = { ...config, url, ...(publicHost && { publicHost }) };
+    save(saved).committed();
+    assert.deepEqual(load(), saved);
+    const previous = files();
+    db.exec('BEGIN IMMEDIATE');
+    db.prepare('UPDATE managed_connections SET publicHost=?').run(
+      publicHost ? '' : host,
+    );
+    assert.throws(() => load(), storageError);
+    assert.throws(() => saveManaged(db, dir, 'Lidarr', next), storageError);
+    db.exec('ROLLBACK');
+    assert.deepEqual(files(), previous);
+    assert.deepEqual(load(), saved);
+  }
 });
 
 test('managed handles are unique, private, persistent, and keep credentials out of SQLite', (t) => {

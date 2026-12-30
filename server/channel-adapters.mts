@@ -1,7 +1,7 @@
 import { Resolver } from 'node:dns/promises';
 import https from 'node:https';
-import { BlockList, isIPv4 } from 'node:net';
 import nodemailer from 'nodemailer';
+import { publicIPv4 } from './public-ip.mts';
 import {
   channelFields,
   type ChannelEvent,
@@ -271,27 +271,6 @@ export function validateChannel(provider: Provider, settings: Settings): void {
     // URL and JSON parser errors may include the submitted secret.
     throw Error('Invalid notification settings.');
   }
-}
-
-const blocked = new BlockList();
-blocked.addSubnet('0.0.0.0', 8);
-blocked.addSubnet('10.0.0.0', 8);
-blocked.addSubnet('100.64.0.0', 10);
-blocked.addSubnet('127.0.0.0', 8);
-blocked.addAddress('168.63.129.16'); // Azure platform services
-blocked.addSubnet('169.254.0.0', 16);
-blocked.addSubnet('172.16.0.0', 12);
-blocked.addSubnet('192.0.0.0', 24);
-blocked.addSubnet('192.0.2.0', 24);
-blocked.addSubnet('192.88.99.0', 24);
-blocked.addSubnet('192.168.0.0', 16);
-blocked.addSubnet('198.18.0.0', 15);
-blocked.addSubnet('198.51.100.0', 24);
-blocked.addSubnet('203.0.113.0', 24);
-blocked.addSubnet('224.0.0.0', 3);
-
-function publicIPv4(address: string) {
-  return isIPv4(address) && !blocked.check(address);
 }
 
 // Use only validated public IPv4 results. Never give a connector a hostname

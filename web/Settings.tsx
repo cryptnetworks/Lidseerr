@@ -239,7 +239,7 @@ function Form({
             </Row>
             <Row
               name="Outbound Proxy"
-              help="Music servers connect directly to private IPv4 addresses. No proxy credentials are forwarded."
+              help="Music servers use private IPv4 by default. Public HTTPS requires approval for each domain. No proxy credentials are forwarded."
             >
               Direct connection
             </Row>

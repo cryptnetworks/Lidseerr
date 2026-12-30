@@ -9,6 +9,7 @@ type Settings = {
   revision: number;
   artist: string;
   album: string;
+  search: boolean;
   tested: number | null;
   available: boolean;
 };
@@ -31,24 +32,44 @@ function Providers({
   panel: ReturnType<typeof usePanel<Settings>>;
 }) {
   const [choices, set] = useState({ artist: data.artist, album: data.album });
+  const [search, setSearch] = useState(data.search);
   const { busy, change } = panel;
   const revision = String(data.revision);
   const changed =
-    choices.artist !== data.artist || choices.album !== data.album;
-  const active = data.artist === 'MusicBrainz' || data.album === 'MusicBrainz';
+    search !== data.search ||
+    choices.artist !== data.artist ||
+    choices.album !== data.album;
+  const active =
+    data.search ||
+    data.artist === 'MusicBrainz' ||
+    data.album === 'MusicBrainz';
   function save() {
     if (!changed || busy) return;
     if (
-      ((choices.artist === 'MusicBrainz' && data.artist === 'Lidarr') ||
+      ((search && !data.search) ||
+        (choices.artist === 'MusicBrainz' && data.artist === 'Lidarr') ||
         (choices.album === 'MusicBrainz' && data.album === 'Lidarr')) &&
       !confirm(
-        'Allow Lidseerr to send the selected public IDs to MusicBrainz when members open album details?',
+        [
+          search &&
+            !data.search &&
+            'Allow members to send search terms and selected artist IDs to musicbrainz.org?',
+          ((choices.artist === 'MusicBrainz' && data.artist === 'Lidarr') ||
+            (choices.album === 'MusicBrainz' && data.album === 'Lidarr')) &&
+            'Allow Lidseerr to send selected public IDs to MusicBrainz when members open album details?',
+        ]
+          .filter(Boolean)
+          .join(' '),
       )
     )
       return;
     void change(
       () =>
-        request<Settings>('metadata/save', session, { revision, ...choices }),
+        request<Settings>('metadata/save', session, {
+          revision,
+          ...choices,
+          search: search ? '1' : '0',
+        }),
       'Metadata providers saved.',
     );
   }
@@ -77,6 +98,23 @@ function Providers({
             </select>
           </div>
         ))}
+        <div className="setting-row">
+          <div>
+            <strong>MusicBrainz search</strong>
+            <p>
+              Let members search artists and albums beyond their library. Only
+              searches they choose to run on MusicBrainz send text or artist IDs
+              to musicbrainz.org.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="Enable MusicBrainz search"
+            checked={search}
+            onChange={(e) => setSearch(e.target.checked)}
+          />
+        </div>
         {active && (
           <div className="setting-row">
             <div>

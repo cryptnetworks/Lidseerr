@@ -45,8 +45,9 @@ export function connection(
   key: string,
   http = false,
   timeout?: () => number,
+  publicHost = '',
 ): Read {
-  const url = serviceDestination('Lidarr', address, key, http);
+  const url = serviceDestination('Lidarr', address, key, http, publicHost);
   return async (route, params) => {
     const catalog = route === 'artist' && !params;
     const oneParam = Object.keys(params ?? {}).length === 1;
@@ -95,6 +96,8 @@ export function connection(
           : lookup
             ? 4_000_000
             : 2_000_000,
+      undefined,
+      publicHost,
     );
     if (art) return type?.split(';')[0] === 'image/jpeg' ? data : null;
     const result = JSON.parse(data.toString());
@@ -193,7 +196,8 @@ export async function application(
   ) {
     // Public artwork is opt-in for a specific operator destination. Never
     // publish the contents of a new UI-selected host implicitly.
-    const publish = client && (!settings || settings.publish(client.base));
+    const publish =
+      client && (!settings || settings.publish(client.base, client.publicHost));
     const rotation =
       publish && automatic && catalog
         ? randomArtwork(catalog.artworkRead)
@@ -327,7 +331,14 @@ export async function application(
     },
   });
   registerNotifications(app, db, requireUser, webhook);
-  registerMetadata(app, db, requireUser, discovery.resolveAlbum);
+  registerMetadata(
+    app,
+    db,
+    requireUser,
+    discovery.resolveAlbum,
+    {},
+    discovery.match,
+  );
   const push = registerPush(app, db, requireUser, settings?.directory, origin);
   const channels = registerChannels(
     app,

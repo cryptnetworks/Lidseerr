@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Source } from '../shared/contracts.mts';
 import {
+  publicServiceHost,
+  serviceHostname,
+} from '../shared/service-address.mts';
+import {
   address,
   defaults,
   hostFields,
@@ -80,22 +84,103 @@ test('custom ports persist on paste and SSL changes unless the URL specifies a p
   }
 });
 
-test('a service rejects other Docker names, case changes and alternate spellings', () => {
+test('custom names use application ports and full domain URLs select web ports', () => {
+  for (const [name, own, http, https] of services) {
+    const previous = splitAddress(name, 'https://proxy.home.arpa/')!;
+    assert.equal(formatted(name, name), 'https://' + own + ':' + https);
+    assert.equal(
+      formatted(name, 'HTTP://Music-1', previous),
+      'http://music-1:' + http,
+    );
+    assert.equal(formatted(name, 'Music-1'), 'https://music-1:' + https);
+    assert.equal(
+      formatted(name, 'https://Music-1:443/'),
+      'https://music-1:443',
+    );
+    const fqdn = own + '.home.arpa';
+    const custom = { ...defaults(name), port: '9876' };
+    assert.equal(formatted(name, fqdn, custom), 'https://' + fqdn + ':9876');
+    assert.equal(formatted(name, 'Music-1', custom), 'https://music-1:9876');
+    assert.equal(formatted(name, 'https://' + fqdn, custom), 'https://' + fqdn);
+    assert.equal(
+      formatted(name, 'http://' + fqdn + '/music'),
+      'http://' + fqdn + '/music',
+    );
+    const url = 'https://' + fqdn + ':8443/Music-1';
+    assert.equal(
+      formatted(name, 'https://' + fqdn.toUpperCase() + ':8443/Music-1/'),
+      url,
+    );
+    assert.equal(formatted(name, url), url);
+    assert.equal(
+      address(name, { ...custom, host: fqdn.toUpperCase() }),
+      'https://' + fqdn + ':9876',
+    );
+  }
+});
+
+test('a service rejects other providers’ reserved Docker names, even in mixed case', () => {
   for (const [name, own] of services) {
     const others = services
       .map(([, host]) => host)
       .filter((host) => host !== own);
     for (const host of [
       ...others,
-      name,
-      own.toUpperCase(),
-      own + '.',
-      own + '.local',
-      own + '-1',
+      ...others.map((value) => value.toUpperCase()),
     ]) {
       assert.equal(splitAddress(name, 'http://' + host + ':8686/'), undefined);
       assert.equal(address(name, { ...defaults(name), host }), undefined);
     }
+  }
+});
+
+test('only canonical DNS labels can be used as names, with no alternate IP literals', () => {
+  const label = 'm'.repeat(63);
+  const longest = [label, label, label, label.slice(2)].join('.');
+  assert.equal(serviceHostname('Plex', longest), longest);
+  assert.equal(serviceHostname('Plex', '10.0.0.1'), undefined);
+  for (const raw of [
+    '',
+    'naïve',
+    'K',
+    'media_local',
+    'server.',
+    '.server',
+    'server..lan',
+    'my.localhost',
+    'LOCALHOST',
+    '-a.local',
+    'a-.local',
+    'a.-local',
+    'a.local-',
+    label + 's.home',
+    longest + 's',
+    'xn--a',
+    'music\n',
+    'name\rhost',
+    'na\tme',
+    '2130706433',
+    '0x7f000001',
+    '127.0x1',
+    '127.1',
+    '1.2.3',
+    '10.0.010',
+    'test.0001',
+    'server.0X',
+    '[::1]',
+    'music%2Elocal',
+    'media@host',
+    'server\\host',
+    'host?secret',
+    'host#path',
+  ]) {
+    assert.equal(serviceHostname('Plex', raw), undefined, raw);
+    assert.equal(splitAddress('Plex', 'https://' + raw), undefined, raw);
+    assert.equal(
+      address('Plex', { ...defaults('Plex'), host: raw }),
+      undefined,
+      raw,
+    );
   }
 });
 
@@ -111,6 +196,36 @@ test('standard IPv4 ports remain implicit', () => {
       formatted(name, '192.168.1.5'),
       'https://192.168.1.5:' + defaults(name).port,
     );
+  }
+});
+
+test('public approval applies only to a valid full domain name', () => {
+  for (const [name, own] of services) {
+    assert.equal(
+      publicServiceHost(name, own + '.Music-1.Example.COM'),
+      own + '.music-1.example.com',
+    );
+    for (const host of [
+      own,
+      'media-box',
+      '10.1.2.3',
+      '8.8.8.8',
+      '127.1',
+      'localHost',
+      'media.localhost',
+      'media.internal',
+      'media.Local',
+      'media.lan',
+      'media.home',
+      'media.home.arpa',
+      'media.onion',
+      'media.invalid',
+      '*.example.com',
+      'example.com:443',
+      'http://example.com',
+      'example.com.',
+    ])
+      assert.equal(publicServiceHost(name, host), undefined, host);
   }
 });
 

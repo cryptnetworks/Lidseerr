@@ -28,6 +28,7 @@ const defaults = {
   revision: 1,
   tested: null,
   available: false,
+  search: false,
 };
 const details = {
   album: 'First released 2020-03-12 · Album · jazz',
@@ -55,7 +56,10 @@ function successful(url: string) {
         },
   );
 }
-async function fixture(t: TestContext) {
+async function fixture(
+  t: TestContext,
+  match?: Parameters<typeof registerMetadata>[5],
+) {
   const db = new DatabaseSync(':memory:');
   migrate(db, true);
   db.exec(
@@ -101,17 +105,24 @@ async function fixture(t: TestContext) {
     time: number;
     reply: (url: string) => Response | Promise<Response>;
   } = { time: 0, reply: successful };
-  registerMetadata(app, db, auth, discovery.resolveAlbum, {
-    send: async (input, init) => {
-      const url = String(input);
-      calls.push({ url, init, time: fake.time });
-      return fake.reply(url);
+  registerMetadata(
+    app,
+    db,
+    auth,
+    discovery.resolveAlbum,
+    {
+      send: async (input, init) => {
+        const url = String(input);
+        calls.push({ url, init, time: fake.time });
+        return fake.reply(url);
+      },
+      now: () => fake.time,
+      sleep: async (ms) => {
+        fake.time += ms;
+      },
     },
-    now: () => fake.time,
-    sleep: async (ms) => {
-      fake.time += ms;
-    },
-  });
+    match,
+  );
   async function call(
     path = '',
     payload?: object,
@@ -290,22 +301,332 @@ test('opting out while a lookup is underway discards its result and prevents the
   const { call, browse, lookup, calls, fake } = await fixture(t);
   await call('/save', enable);
   await browse();
-  let signal!: () => void, release!: () => void;
-  const started = new Promise<void>((resolve) => {
-    signal = resolve;
-  });
-  const resume = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const started = gate(),
+    resume = gate();
   fake.reply = async (url) => {
-    signal();
-    await resume;
+    started.release();
+    await resume.promise;
     return successful(url);
   };
   const result = lookup();
-  await started;
+  await started.promise;
   await call('/save', { revision: '2', album: 'Lidarr', artist: 'Lidarr' });
-  release();
+  resume.release();
   assert.deepEqual(await result, {});
   assert.equal(calls.length, 1);
+});
+
+const enableSearch = {
+  revision: '1',
+  artist: 'Lidarr',
+  album: 'Lidarr',
+  search: '1',
+};
+const term = { query: 'North "and" South & more', artist: '' };
+const browseArtist = { artist, query: '' };
+const external = { group, artist };
+const credit = { artist: { id: artist, name: 'North', aliases: ['private'] } };
+const releaseGroup = {
+  id: group,
+  title: 'Snow',
+  'first-release-date': '2023-08-12',
+  'primary-type': 'Album',
+  'artist-credit': [credit],
+  releases: [{ id: 'private' }],
+};
+function catalog(url: string) {
+  return Response.json(
+    url.includes('/artist?')
+      ? {
+          artists: [
+            {
+              id: artist,
+              name: 'North',
+              type: 'Group',
+              disambiguation: 'Canadian group',
+              aliases: ['private'],
+            },
+          ],
+        }
+      : { 'release-groups': [releaseGroup] },
+  );
+}
+
+test('MusicBrainz search has a separate admin opt-in and never accepts a raw ID or URL from a member', async (t) => {
+  const { call, calls } = await fixture(t);
+  await call('/search', undefined, 401, 0);
+  assert.deepEqual(await call('/search', undefined, 200, 1), {
+    enabled: false,
+  });
+  await call('/save', enableSearch, 403, 1);
+  await call('/save', { ...enableSearch, search: 'yes' }, 400);
+  await call('/save', enable);
+  await call('/search', term, 409, 1);
+  await call('/match', external, 409, 1);
+  assert.equal(
+    (await call('/save', { ...enableSearch, revision: '2' })).search,
+    true,
+  );
+  assert.deepEqual(await call('/search', undefined, 200, 1), { enabled: true });
+  assert.equal(
+    (await call('/save', { ...enable, revision: '3' })).search,
+    true,
+  );
+  await call('/search', term, 401, 0);
+  await call('/search', term, 403, 1, false);
+  await call('/match', external, 403, 1, false);
+  for (const query of [
+    '',
+    ' ',
+    'https://private.org',
+    'mbid:' + group,
+    'a'.repeat(101),
+    'A\rB',
+  ]) {
+    await call('/search', { query, artist: '' }, 400, 1);
+  }
+  await call('/search', { ...term, artist }, 400, 1);
+  await call('/search', { ...term, url: 'https://private.org' }, 400, 1);
+  await call('/search', browseArtist, 409, 1);
+  await call('/match', external, 409, 1);
+  assert.equal(calls.length, 0);
+});
+
+test('search, artist browse and enrichment tests share a per-instance queue with bounded, sanitized results', async (t) => {
+  const { call, calls, fake, db, discovery } = await fixture(t);
+  await call('/save', enableSearch);
+  assert.equal((await call('/test', { revision: '2' })).available, true);
+  fake.reply = catalog;
+  const search = () => call('/search', term, 200, 1);
+  const [first, second] = await Promise.all([search(), search()]);
+  assert.deepEqual(first, second);
+  assert.deepEqual(first.shelves, [
+    {
+      title: 'Artists',
+      items: [
+        {
+          kind: 'artist',
+          id: artist,
+          mbid: artist,
+          title: 'North',
+          type: 'Group',
+          detail: 'Canadian group',
+        },
+      ],
+    },
+    {
+      title: 'Albums',
+      items: [
+        {
+          kind: 'album',
+          id: group,
+          mbid: group,
+          title: 'Snow',
+          artist: 'North',
+          artistId: artist,
+          artistMbid: artist,
+          type: 'Album',
+          detail: '',
+          year: 2023,
+        },
+      ],
+    },
+  ]);
+  await search();
+  const feed = await call('/search', browseArtist, 200, 1);
+  assert.equal(feed.shelves[0].title, 'Albums and EPs');
+  assert.deepEqual(feed.shelves[0].items, first.shelves[1].items);
+  assert.deepEqual(
+    calls.map((c) => c.time),
+    [0, 1000, 2000, 3000],
+  );
+  const [, musicians, albums, browse] = calls.map((c) => new URL(c.url));
+  assert.equal(musicians.pathname, '/ws/2/artist');
+  assert.equal(
+    musicians.searchParams.get('query'),
+    String.raw`artist:"North \"and\" South & more"`,
+  );
+  assert.equal(albums.pathname, '/ws/2/release-group');
+  assert.equal(
+    albums.searchParams.get('query'),
+    String.raw`releasegroup:"North \"and\" South & more" AND (primarytype:album OR primarytype:ep)`,
+  );
+  assert.equal(browse.searchParams.get('artist'), artist);
+  assert.equal(browse.searchParams.get('type'), 'album|ep');
+  assert.equal(browse.searchParams.get('inc'), 'artist-credits');
+  assert.equal(browse.searchParams.has('query'), false);
+  for (const { url, init } of calls) {
+    assert.equal(new URL(url).origin, 'https://musicbrainz.org');
+    assert.equal(init?.method, 'GET');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(init?.credentials, 'omit');
+    assert.deepEqual(
+      [...new Headers(init?.headers).keys()],
+      ['accept', 'user-agent'],
+    );
+  }
+  assert.throws(
+    () => discovery.resolveAlbum({ ...selection, id: group }),
+    /current search/,
+  );
+  await call('/match', external, 409, 1);
+  assert.ok(
+    !JSON.stringify(db.prepare('SELECT * FROM events').all()).includes('North'),
+  );
+  fake.time += 60000;
+  await search();
+  assert.equal(calls.length, 6);
+});
+
+test('only the same member can match recent exact group and artist pairs through Lidarr', async (t) => {
+  const matches: (typeof external)[] = [];
+  const { call, fake } = await fixture(t, async (g, a, valid) => {
+    assert.ok(valid());
+    matches.push({ group: g, artist: a });
+    return album;
+  });
+  fake.reply = catalog;
+  await call('/save', enableSearch);
+  await call('/search', term, 200, 1);
+  await call('/match', external, 409, 2);
+  await call('/search', browseArtist, 409, 2);
+  await call('/match', { ...external, artist: group }, 409, 1);
+  await call('/match', { ...external, group: '' }, 409, 1);
+  await call('/match', { ...external, title: 'Override' }, 400, 1);
+  assert.deepEqual(await call('/match', external, 200, 1), album);
+  fake.time += 600000;
+  await call('/match', external, 409, 1);
+  await call('/search', browseArtist, 409, 1);
+  await call('/search', term, 200, 1);
+  await call('/save', { ...enableSearch, revision: '2' });
+  await call('/match', external, 409, 1);
+  assert.deepEqual(matches, [external]);
+});
+
+test('duplicate, invalid, mixed-credit and wrong-artist release groups cannot authorize a match', async (t) => {
+  const { call, fake } = await fixture(t, async () =>
+    assert.fail('Unexpected match'),
+  );
+  const other = '33333333-3333-3333-3333-333333333333';
+  const wrong = {
+    ...releaseGroup,
+    id: other,
+    'artist-credit': [{ artist: { id: other, name: 'Another' } }],
+  };
+  fake.reply = (url) =>
+    url.includes('/artist?')
+      ? catalog(url)
+      : Response.json({
+          'release-groups': [
+            releaseGroup,
+            { ...releaseGroup, 'artist-credit': wrong['artist-credit'] },
+            { ...releaseGroup, id: '../bad' },
+            { ...releaseGroup, id: '00000000-0000-0000-0000-000000000000' },
+            {
+              ...releaseGroup,
+              id: other,
+              'artist-credit': [credit, ...wrong['artist-credit']],
+            },
+          ],
+        });
+  await call('/save', enableSearch);
+  assert.deepEqual(
+    (await call('/search', term, 200, 1)).shelves.map(
+      (s: { title: string }) => s.title,
+    ),
+    ['Artists'],
+  );
+  fake.reply = () => Response.json({ 'release-groups': [wrong] });
+  assert.deepEqual((await call('/search', browseArtist, 200, 1)).shelves, []);
+  await call('/match', external, 409, 1);
+  await call('/match', { group: other, artist }, 409, 1);
+});
+
+test('upstream search failures never become negative results or expose upstream details', async (t) => {
+  const { call, fake } = await fixture(t);
+  await call('/save', enableSearch);
+  for (const failure of [
+    () => new Response('private'),
+    () => Response.json({ artists: [], extra: 'X'.repeat(524288) }),
+    () => Response.redirect('https://example.org/private'),
+    () => Response.json({ artists: Array(26).fill({}) }),
+    () => Response.json({ artists: null }),
+    () => {
+      throw new DOMException('private', 'TimeoutError');
+    },
+  ]) {
+    fake.reply = (url) => (url.includes('/artist?') ? failure() : catalog(url));
+    await call('/search', term, 502, 1);
+  }
+  fake.reply = catalog;
+  await call('/search', term, 200, 1);
+});
+
+function gate() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+for (const revoke of ['disable search', 'revoke member access']) {
+  test(
+    revoke +
+      ' during MusicBrainz search discards results and prevents queued lookups',
+    async (t) => {
+      const { call, calls, fake, db } = await fixture(t);
+      await call('/save', enableSearch);
+      const started = gate(),
+        resume = gate();
+      fake.reply = async (url) => {
+        started.release();
+        await resume.promise;
+        return catalog(url);
+      };
+      const revokeMember = revoke === 'revoke member access';
+      const pending = call('/search', term, revokeMember ? 401 : 409, 1);
+      await started.promise;
+      if (revokeMember) db.exec('DELETE FROM sessions WHERE userId=1');
+      else await call('/save', { ...enableSearch, revision: '2', search: '0' });
+      resume.release();
+      await pending;
+      assert.equal(calls.length, 1);
+    },
+  );
+}
+
+test('member search rate limits apply to cached results independently of other members', async (t) => {
+  const { call, calls, fake } = await fixture(t);
+  await call('/save', enableSearch);
+  fake.reply = catalog;
+  for (let i = 0; i < 12; i++) await call('/search', term, 200, 1);
+  await call('/search', term, 429, 1);
+  await call('/search', term, 200, 2);
+  assert.equal(calls.length, 2);
+});
+
+test('mismatched Lidarr results and late matches after a settings change cannot be used', async (t) => {
+  const started = gate(),
+    resume = gate();
+  let first = true;
+  const { call, fake } = await fixture(t, async (_group, _artist, valid) => {
+    if (first) {
+      first = false;
+      return { ...album, artistMbid: group };
+    }
+    started.release();
+    await resume.promise;
+    assert.equal(valid(), false);
+    return album;
+  });
+  await call('/save', enableSearch);
+  fake.reply = catalog;
+  await call('/search', term, 200, 1);
+  await call('/match', external, 409, 1);
+  const pending = call('/match', external, 409, 1);
+  await started.promise;
+  await call('/save', { ...enableSearch, revision: '2', search: '0' });
+  resume.release();
+  await pending;
 });

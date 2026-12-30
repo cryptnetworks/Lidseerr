@@ -126,7 +126,7 @@ def start():
     env = dict(item.split("=", 1) for item in info["Config"]["Env"])
     check(env.get("PUBLIC_ORIGIN") == os.environ.get("PUBLIC_ORIGIN", LOCAL)
           and env.get("LIDSEERR_BIND") == "0.0.0.0"
-          and not any(env.get(name) for name in ("LIDARR_URL", "PUBLIC_BACKDROPS", "LIDARR_SUBMISSION_URL")),
+          and not any(env.get(name) for name in ("LIDARR_URL", "LIDARR_PUBLIC_HTTPS_HOST", "PUBLIC_BACKDROPS", "LIDARR_SUBMISSION_URL")),
           "unexpected integration or origin settings")
     settings = info["HostConfig"]
     check(settings["ReadonlyRootfs"] and settings["Init"] and "ALL" in settings["CapDrop"],

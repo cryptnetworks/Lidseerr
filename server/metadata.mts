@@ -1,11 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { setTimeout as pause } from 'node:timers/promises';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Music, User } from '../shared/contracts.mts';
 import { ApiError, body } from './auth.mts';
 import { transaction } from './database.mts';
-import { fields } from './media.mts';
-import { bytes } from './remote.mts';
+import { validSearch } from './lookup.mts';
+import { musicBrainz, mbid, type Transport } from './musicbrainz.mts';
 
 export function createMetadataTables(db: DatabaseSync) {
   db.exec(`
@@ -20,132 +19,35 @@ export function createMetadataTables(db: DatabaseSync) {
   `);
 }
 
-type Resource = 'artist' | 'release-group';
-type Transport = {
-  send?: typeof fetch;
-  now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
-};
-
-function plain(value: unknown) {
-  return typeof value === 'string' &&
-    value.length <= 100 &&
-    !/[\p{C}\p{Zl}\p{Zp}<>]/u.test(value)
-    ? value.trim()
-    : '';
-}
-
-// Never forward links, identifiers, credits or upstream error messages. These
-// strings are strictly supplemental, separate from album and request identity.
-function summary(kind: Resource, id: string, data: unknown) {
-  const item = fields(data);
-  const artist = kind === 'artist';
-  if (item.id !== id || !plain(artist ? item.name : item.title)) return;
-  const tags = Array.isArray(item.genres)
-    ? item.genres
-        .slice(0, 3)
-        .map((g) => plain(g?.name))
-        .filter(Boolean)
-    : [];
-  const date = plain(item['first-release-date']);
-  const release = /^\d{4}(-\d{2}){0,2}$/.test(date)
-    ? 'First released ' + date
-    : '';
-  const area = artist && item.area ? plain(fields(item.area).name) : '';
-  const details = artist
-    ? [plain(item.type), area || plain(item.country)]
-    : [release, plain(item['primary-type'])];
-  return [...details, plain(item.disambiguation), tags.join(', ')]
-    .filter(Boolean)
-    .join(' · ');
-}
-
-function client({
-  send = fetch,
-  now = () => performance.now(),
-  sleep = pause,
-}: Transport) {
-  const cache = new Map<string, { until: number; value: string }>();
-  const pending = new Map<string, Promise<string | undefined>>();
-  // One small queue for the entire instance, including administrator tests.
-  let tail = Promise.resolve();
-  let earliest = 0;
-
-  function read(
-    kind: Resource,
-    raw: string | undefined,
-    revision: number,
-    valid: () => boolean,
-    test = false,
-  ) {
-    if (
-      !raw ||
-      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(raw) ||
-      /^0+-0+-0+-0+-0+$/.test(raw)
-    )
-      return;
-    const id = raw.toLowerCase();
-    const path = kind + '/' + id;
-    const key = revision + ':' + path + (test ? ':test' : '');
-    const hit = cache.get(key);
-    if (hit && hit.until > now()) return hit.value;
-    const waiting = pending.get(key);
-    if (waiting) return waiting;
-    if (pending.size >= 4) return;
-    const result = tail
-      .then(async () => {
-        const delay = earliest - now();
-        if (delay > 0) await sleep(Math.ceil(delay));
-        if (!valid()) return;
-        earliest = now() + 1000;
-        const response = await send(
-          'https://musicbrainz.org/ws/2/' + path + '?inc=genres&fmt=json',
-          {
-            method: 'GET',
-            redirect: 'error',
-            credentials: 'omit',
-            referrerPolicy: 'no-referrer',
-            headers: {
-              Accept: 'application/json',
-              'User-Agent':
-                'Lidseerr/0.1 ( https://github.com/cryptnetworks/Lidseerr )',
-            },
-            signal: AbortSignal.timeout(4000),
-          },
-        );
-        const data = JSON.parse(
-          (await bytes(response, 65536)).toString('utf8'),
-        );
-        const value = summary(kind, id, data);
-        if (!valid() || value === undefined) return;
-        if (!test) {
-          cache.set(key, { value, until: now() + 3600000 });
-          if (cache.size > 128) cache.delete(cache.keys().next().value!);
-        }
-        return value;
-      })
-      .catch(() => undefined)
-      .finally(() => pending.delete(key));
-    pending.set(key, result);
-    tail = result.then(() => {});
-    return result;
-  }
-  return { read, clear: () => cache.clear() };
-}
-
 export function registerMetadata(
   app: FastifyInstance,
   db: DatabaseSync,
   authorize: (req: FastifyRequest, level: 'user' | 'admin' | 'recent') => User,
   resolveAlbum: (input: Record<string, string>) => Music,
   transport: Transport = {},
+  match?: (
+    group: string,
+    artist: string,
+    valid: () => boolean,
+  ) => Promise<Music>,
 ) {
   const path = '/api/v1/metadata';
-  const mb = client(transport);
+  const mb = musicBrainz(transport);
+  const now = transport.now ?? (() => performance.now());
+  // An artist or group must have been shown to this member recently.
+  // These IDs cannot authorize requests until Lidarr independently matches them.
+  const selections = new Map<string, number>();
+  function remember(key: string) {
+    selections.delete(key);
+    selections.set(key, now() + 600000);
+    if (selections.size > 4096)
+      selections.delete(selections.keys().next().value!);
+  }
+
   function status() {
     const row = db
       .prepare(
-        'SELECT revision,artist,album,tested,available FROM metadata_settings WHERE id=1',
+        'SELECT revision,artist,album,search,tested,available FROM metadata_settings WHERE id=1',
       )
       .get();
     if (!row) throw new ApiError(503, 'Metadata settings are unavailable.');
@@ -153,6 +55,7 @@ export function registerMetadata(
       revision: Number(row.revision),
       artist: String(row.artist),
       album: String(row.album),
+      search: row.search === 1,
       tested: row.tested,
       available: row.available === 1,
     };
@@ -179,16 +82,108 @@ export function registerMetadata(
     authorize(req, 'admin');
     return status();
   });
+  app.get(path + '/search', async (req) => {
+    authorize(req, 'user');
+    return { enabled: status().search };
+  });
+  const recentResult = () =>
+    new ApiError(409, 'Select a current MusicBrainz result and try again.');
+  function access(req: FastifyRequest, user: User, artist: string, group = '') {
+    const state = status();
+    if (!state.search)
+      throw new ApiError(409, 'MusicBrainz search is disabled.');
+    if ((group && mbid(group) !== group) || (artist && mbid(artist) !== artist))
+      throw recentResult();
+    const prefix = user.id + ':';
+    const key = prefix + artist + (group ? ':' + group : '');
+    const selected = () => !artist || (selections.get(key) ?? 0) > now();
+    if (!selected()) throw recentResult();
+    function valid() {
+      return (
+        authorize(req, 'user').id === user.id &&
+        status().revision === state.revision &&
+        selected()
+      );
+    }
+    return { valid, prefix, revision: state.revision };
+  }
+  app.post(
+    path + '/search',
+    {
+      config: {
+        rateLimit: {
+          max: 12,
+          timeWindow: 60000,
+          keyGenerator: (req) => 'mb-search-' + authorize(req, 'user').id,
+        },
+      },
+    },
+    async (req) => {
+      const user = authorize(req, 'user');
+      const { query, artist } = body(req, 'query', 'artist');
+      if (artist ? !!query : !validSearch(query))
+        throw new ApiError(400, 'Use an artist or album name.');
+      const { valid, prefix, revision } = access(req, user, artist);
+      const shelves = await mb.search(query.trim(), artist, revision, valid);
+      if (!valid()) throw recentResult();
+      if (!shelves)
+        throw new ApiError(
+          502,
+          'MusicBrainz search is unavailable. Try again later.',
+        );
+      for (const row of shelves) {
+        for (const item of row.items) {
+          if (item.kind === 'artist') remember(prefix + item.id);
+          else if (item.artistMbid) {
+            remember(prefix + item.artistMbid);
+            remember(prefix + item.artistMbid + ':' + item.id);
+          }
+        }
+      }
+      return { shelves: shelves.filter((row) => row.items.length) };
+    },
+  );
+  app.post(
+    path + '/match',
+    {
+      config: {
+        rateLimit: {
+          max: 30,
+          timeWindow: 60000,
+          keyGenerator: (req) => 'mb-match-' + authorize(req, 'user').id,
+        },
+      },
+    },
+    async (req) => {
+      const user = authorize(req, 'user');
+      const { group, artist } = body(req, 'group', 'artist');
+      if (!group || !artist) throw recentResult();
+      const { valid } = access(req, user, artist, group);
+      if (!match) throw new ApiError(409, 'Connect Lidarr to request music.');
+      const item = await match(group, artist, valid);
+      if (
+        !valid() ||
+        item.kind !== 'album' ||
+        item.mbid !== group ||
+        item.artistMbid !== artist
+      )
+        throw recentResult();
+      return item;
+    },
+  );
   app.post(path + '/save', async (req) =>
     transaction(db, () => {
       const actor = authorize(req, 'recent');
-      const { revision, artist, album } = body(
+      const { revision, artist, album, search } = body(
         req,
         'revision',
         'artist',
         'album',
+        ...(Object.hasOwn(req.body ?? {}, 'search') ? ['search'] : []),
       );
-      current(revision);
+      const prior = current(revision);
+      if (search !== undefined && search !== '0' && search !== '1')
+        throw new ApiError(400, 'Select a valid search setting.');
       if (
         ![artist, album].every(
           (value) => value === 'Lidarr' || value === 'MusicBrainz',
@@ -196,9 +191,10 @@ export function registerMetadata(
       )
         throw new ApiError(400, 'Select a supported provider.');
       db.prepare(
-        'UPDATE metadata_settings SET artist=?, album=?, revision=revision+1, tested=NULL, available=NULL WHERE id=1',
-      ).run(artist, album);
+        'UPDATE metadata_settings SET artist=?, album=?, search=?, revision=revision+1, tested=NULL, available=NULL WHERE id=1',
+      ).run(artist, album, Number(search ?? prior.search));
       audit(actor, 'metadata.save');
+      selections.clear();
       mb.clear();
       return status();
     }),
@@ -210,7 +206,11 @@ export function registerMetadata(
       const actor = authorize(req, 'recent');
       const { revision } = body(req, 'revision');
       const state = current(revision);
-      if (state.artist !== 'MusicBrainz' && state.album !== 'MusicBrainz')
+      if (
+        !state.search &&
+        state.artist !== 'MusicBrainz' &&
+        state.album !== 'MusicBrainz'
+      )
         throw new ApiError(400, 'Enable MusicBrainz before testing.');
       // The public Various Artists record keeps library selections out of tests.
       const result = await mb.read(
@@ -245,6 +245,7 @@ export function registerMetadata(
       const state = status();
       if (state.album === 'Lidarr' && state.artist === 'Lidarr') return {};
       const valid = () => {
+        authorize(req, 'user');
         const current = resolveAlbum(input);
         return (
           status().revision === state.revision &&
@@ -260,7 +261,6 @@ export function registerMetadata(
           ? mb.read('artist', item.artistMbid, state.revision, valid)
           : undefined,
       ]);
-      authorize(req, 'user');
       return valid() ? { album, artist } : {};
     },
   );

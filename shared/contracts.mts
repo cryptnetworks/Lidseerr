@@ -87,6 +87,7 @@ export type SetupService = {
     url: string;
     managed: boolean;
     allowHttp: boolean;
+    publicHost?: string;
     locked: boolean;
   };
   name: Source;

@@ -4,7 +4,8 @@ import { ApiError, body } from './auth.mts';
 import { digest, token, transaction } from './database.mts';
 import type { Library, MediaCandidate } from './media.mts';
 import { recordHealth } from './health.mts';
-import { DockerPeerError } from './service-request.mts';
+import { ServiceDnsError } from './service-request.mts';
+import { serviceIdentity } from './remote.mts';
 import { inspectLidarr } from './lidarr-setup.mts';
 import type {
   ConnectionSettings,
@@ -47,7 +48,7 @@ export function setupRegistry(
   function scope(name: Source) {
     return name === 'Lidarr'
       ? lidarr
-        ? digest(lidarr.base)
+        ? digest(serviceIdentity(lidarr))
         : undefined
       : candidate(name)?.scope;
   }
@@ -115,7 +116,7 @@ export function setupRegistry(
       if (!result.libraries.length) throw Error();
       return result;
     } catch (error) {
-      if (error instanceof DockerPeerError)
+      if (error instanceof ServiceDnsError)
         throw new ApiError(409, error.hint(source));
       throw new ApiError(
         502,
@@ -257,6 +258,9 @@ export function setupRegistry(
           'key',
           'allowHttp',
           'revision',
+          ...(Object.hasOwn(req.body ?? {}, 'publicHost')
+            ? ['publicHost']
+            : []),
         );
         const name = nameOf(input.source);
         if (!connections)
@@ -269,6 +273,7 @@ export function setupRegistry(
           input.url,
           input.key,
           input.allowHttp === '1',
+          input.publicHost,
         );
         function audit(outcome: string) {
           db.prepare('INSERT INTO events VALUES(?,?,?,?,?)').run(

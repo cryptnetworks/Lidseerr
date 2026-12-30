@@ -42,7 +42,8 @@ export function Requests({
   session,
   accountsChanged,
   openImports,
-}: PolicyProps & Assistance) {
+  requestMusic,
+}: PolicyProps & Assistance & { requestMusic: () => void }) {
   const [tab, open] = useState<keyof typeof labels>('mine');
   const sections = (Object.keys(labels) as (keyof typeof labels)[]).filter(
     (name) =>
@@ -53,7 +54,12 @@ export function Requests({
   );
   return (
     <div className="request-page">
-      <h1>{labels[tab]}</h1>
+      <div className="discover-top">
+        <h1>{labels[tab]}</h1>
+        <Button className="primary" onClick={requestMusic}>
+          <PlusIcon /> Request music
+        </Button>
+      </div>
       {sections.length > 1 && (
         <div className="tabs" role="group" aria-label="Request views">
           {sections.map((name) => (
@@ -129,7 +135,16 @@ export function AlbumAction({
     configured &&
     status.profile === 'allowed' &&
     (status.state === 'partial' || status.state === 'missing');
-  if (!active && configured && !eligible) return null;
+  if (!active && configured && !eligible)
+    return (
+      <div className="album-action" role="status">
+        {status.profile === 'excluded'
+          ? 'Requests for this release are excluded by the Lidarr profile.'
+          : status.profile === 'unsupported'
+            ? 'Only albums and EPs can be requested.'
+            : 'Request unavailable until Lidarr confirms the release and profile. Recheck or ask an administrator.'}
+      </div>
+    );
   if (!active && eligible) {
     const hint =
       data.allowEP === false && item.type?.toLowerCase() === 'ep'
@@ -176,6 +191,8 @@ export function AlbumAction({
             <p>
               {allowance(quota)}
               {quota.automatic ? ' · Auto-approval enabled' : ''}
+              {quota.remaining === 0 &&
+                ' · Your request limit has been reached.'}
             </p>
           )
         )}
@@ -604,7 +621,7 @@ function RequestList({
                   ? 'Approved requests will appear here while delivery is in progress.'
                   : view === 'review'
                     ? 'Requests that need a decision will appear here.'
-                    : 'Open an album in Lidarr Discover to request it or follow an existing request.'}
+                    : 'Choose Request music to find an album or follow an existing request.'}
               </p>
             </article>
           ) : (
