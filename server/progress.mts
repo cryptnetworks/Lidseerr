@@ -14,7 +14,7 @@ import { digest, transaction } from './database.mts';
 import { fields, rows } from './media.mts';
 import { notifyProgress } from './notifications.mts';
 import { preferences } from './preferences.mts';
-import { canonicalDockerLidarr } from './remote.mts';
+import { canonicalDockerAddress } from './remote.mts';
 import { assistance, type Read, type Hold, type Queue } from './service.mts';
 
 function interval(schedule: Preferences, finished: boolean) {
@@ -521,7 +521,7 @@ export function registerProgress(
       configured: true,
       cards,
       // A browser could resolve this single-label service on another network.
-      ...(admin && !canonicalDockerLidarr(lidarr.base)
+      ...(admin && !canonicalDockerAddress('Lidarr', lidarr.base)
         ? { lidarr: lidarr.base }
         : {}),
     };

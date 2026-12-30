@@ -1,3 +1,5 @@
+import type { Source } from '../shared/contracts.mts';
+import { dockerName, servicePort } from '../shared/service-address.mts';
 import { isIPv4 } from 'node:net';
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
@@ -41,19 +43,34 @@ export async function boundedBytes(
 
 // Check the unparsed authority. URL normalisation would otherwise accept
 // escaped names, dot segments, or an empty port, and discard explicit :80.
-export function canonicalDockerLidarr(address: string): string | undefined {
+export function canonicalDockerAddress(
+  name: Source,
+  address: string,
+): string | undefined {
+  if (address.length > 2048) return;
   const match =
-    /^(https?):\/\/lidarr(?::([1-9]\d{0,4}))?((?:\/[a-zA-Z0-9_-]+)*\/?)$/.exec(
+    /^(https?):\/\/([a-z]+)(?::([1-9]\d{0,4}))?((?:\/[a-zA-Z0-9_-]+)*\/?)$/.exec(
       address,
     );
-  if (!match || address.length > 2048) return;
-  const [, protocol, port = '8686', path] = match;
+  if (!match || match[2] !== dockerName(name)) return;
+  const [
+    ,
+    protocol,
+    host,
+    port = servicePort(name, protocol === 'https'),
+    path,
+  ] = match;
   if (Number(port) > 65535) return;
-  return protocol + '://lidarr:' + port + path.replace(/\/?$/, '/');
+  return protocol + '://' + host + ':' + port + path.replace(/\/?$/, '/');
 }
 
-export function lidarrDestination(address: string, key: string, http = false) {
-  const alias = canonicalDockerLidarr(address);
+export function serviceDestination(
+  name: Source,
+  address: string,
+  key: string,
+  http = false,
+) {
+  const alias = canonicalDockerAddress(name, address);
   if (!alias) return privateDestination(address, key, http);
   if (!key || (!http && alias.startsWith('http:')))
     throw Error('Invalid operator configuration');

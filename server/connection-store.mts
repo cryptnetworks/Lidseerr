@@ -16,10 +16,11 @@ import {
 import { isIPv4 } from 'node:net';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { dockerName } from '../shared/service-address.mts';
 import type { Source } from '../shared/contracts.mts';
 import {
-  canonicalDockerLidarr,
-  lidarrDestination,
+  canonicalDockerAddress,
+  serviceDestination,
   privateDestination,
 } from './remote.mts';
 
@@ -66,11 +67,11 @@ export function validateConnection(
         typeof allowHttp === 'boolean' &&
         url.length <= 2048,
     );
-    let base = source === 'Lidarr' ? canonicalDockerLidarr(url) : undefined;
-    if (base) {
+    let base = source ? canonicalDockerAddress(source, url) : undefined;
+    if (base && source) {
       // URL.href drops explicit HTTP :80 and HTTPS :443. An absent port
-      // would select Lidarr's :8686 on the next startup.
-      lidarrDestination(base, key, allowHttp);
+      // would select the service default on the next startup.
+      serviceDestination(source, base, key, allowHttp);
     } else {
       const match =
         /^https?:\/\/(\d{1,3}(?:\.\d{1,3}){3})(?::[1-9]\d{0,4})?(?:\/[A-Za-z0-9_-]+)*\/?$/.exec(
@@ -83,8 +84,10 @@ export function validateConnection(
     return base;
   } catch {
     throw Error(
-      source === 'Lidarr'
-        ? 'Use a private IPv4 address or the Docker name lidarr and a separate API key. HTTP requires explicit approval.'
+      source
+        ? 'Use a private IPv4 address or the Docker name ' +
+            dockerName(source) +
+            ' and a separate API key. HTTP requires explicit approval.'
         : 'Enter a private IPv4 server URL and a separate API key. HTTP requires explicit approval.',
     );
   }

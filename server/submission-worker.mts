@@ -4,8 +4,8 @@ import { transaction } from './database.mts';
 import { notifyProgress } from './notifications.mts';
 import { claim } from './jobs.mts';
 import { fields, rows } from './media.mts';
-import { canonicalDockerLidarr, lidarrDestination } from './remote.mts';
-import { lidarrRequest } from './docker-lidarr.mts';
+import { canonicalDockerAddress, serviceDestination } from './remote.mts';
+import { lidarrRequest } from './service-request.mts';
 import {
   submitAlbum,
   type SubmissionTarget,
@@ -54,10 +54,11 @@ export function submissionWriter(
   http: boolean,
   approved: string,
 ): Write {
-  const url = lidarrDestination(base, key, http);
+  const url = serviceDestination('Lidarr', base, key, http);
   assertSafe(
-    (canonicalDockerLidarr(base) ?? base) ===
-      (canonicalDockerLidarr(approved) ?? approved.replace(/\/?$/, '/')),
+    (canonicalDockerAddress('Lidarr', base) ?? base) ===
+      (canonicalDockerAddress('Lidarr', approved) ??
+        approved.replace(/\/?$/, '/')),
   );
   return async (route, payload) => {
     if (route === 'command' || route === 'album/monitor') {

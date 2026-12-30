@@ -1,5 +1,5 @@
 import { ApiError } from './auth.mts';
-import { DockerPeerError } from './docker-lidarr.mts';
+import { DockerPeerError } from './service-request.mts';
 import type { Read } from './service.mts';
 
 type Choice = { id: string; name: string };
@@ -14,10 +14,7 @@ async function load(read: Read, route: string) {
   } catch (error) {
     // An upstream error can contain a URL, raw response or credentials.
     if (error instanceof DockerPeerError)
-      throw new ApiError(
-        409,
-        'Docker must resolve lidarr to one private container on a shared network. Check the service name and network.',
-      );
+      throw new ApiError(409, error.hint('Lidarr'));
     if (
       record(error) &&
       (error.name === 'TimeoutError' ||

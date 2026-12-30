@@ -20,12 +20,14 @@ import type {
   SetupStatus,
   Source,
 } from '../shared/contracts.mts';
+import { dockerName, servicePort } from '../shared/service-address.mts';
 import { request } from './api.mts';
 import {
   address,
   defaults,
   hostFields,
   splitAddress,
+  sslFields,
 } from './setup-address.mts';
 import { Button, Alert, LoadingSpinner } from './components/Controls.tsx';
 import './setup-connections.css';
@@ -75,10 +77,9 @@ function ConnectionForm({
   const secret = useRef<HTMLInputElement>(null);
   const credential = name === 'Plex' ? 'token' : 'API key';
   const { host, port, ssl, base } = server;
+  const alias = dockerName(name);
   const allowedHost =
-    name === 'Lidarr'
-      ? 'a private IPv4 address or the Docker service name “lidarr”'
-      : 'a private IPv4 address';
+    'a private IPv4 address or the Docker service name “' + alias + '”';
   function change(fields: Partial<typeof server>) {
     setServer({ ...server, ...fields });
     accept(false);
@@ -140,7 +141,7 @@ function ConnectionForm({
               spellCheck={false}
               disabled={busy}
               aria-describedby={id + 'help'}
-              placeholder="192.168.1.10"
+              placeholder={alias}
               onPaste={(event) => {
                 const text = event.clipboardData.getData('text').trim();
                 if (/[:/]/.test(text)) {
@@ -160,9 +161,9 @@ function ConnectionForm({
             />
           </div>
           <p className="hint" id={id + 'help'}>
-            {name === 'Lidarr'
-              ? 'Use a private IPv4 address or lidarr on a shared Docker network. Paste a URL such as http://lidarr:8686 to fill the other fields.'
-              : 'Use a private IPv4 address. Paste a full server URL to fill the other fields.'}
+            Use a private IPv4 address or {alias} on a shared Docker network.
+            Paste a URL such as http://{alias}:{servicePort(name, false)} to
+            fill the other fields.
           </p>
         </div>
         <label htmlFor={id + 'port'}>Port</label>
@@ -186,15 +187,9 @@ function ConnectionForm({
             type="checkbox"
             checked={ssl}
             disabled={busy}
-            onChange={(event) => {
-              const next = event.target.checked;
-              const standard =
-                name === 'Jellyfin' && port === (ssl ? '8920' : '8096');
-              change({
-                ssl: next,
-                port: standard ? (next ? '8920' : '8096') : port,
-              });
-            }}
+            onChange={(event) =>
+              change(sslFields(name, event.target.checked, server))
+            }
           />
           <span className="hint">{ssl ? 'HTTPS' : 'HTTP'}</span>
         </div>

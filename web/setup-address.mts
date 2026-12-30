@@ -1,26 +1,35 @@
 import type { Source } from '../shared/contracts.mts';
+import { dockerName, servicePort } from '../shared/service-address.mts';
 
 type Endpoint = { host: string; port: string; ssl: boolean; base: string };
-const ports = { Plex: 32400, Jellyfin: 8920, Navidrome: 4533, Lidarr: 8686 };
+const ipv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 
 export function defaults(name: Source): Endpoint {
-  return { host: '', port: String(ports[name]), ssl: true, base: '' };
+  return { host: '', port: servicePort(name, true), ssl: true, base: '' };
 }
 
-function dockerHost(name: Source, host: string) {
-  return name === 'Lidarr' && host === 'lidarr';
+// Pasting a scheme and toggling SSL both switch Jellyfin's default port.
+// A manually chosen nonstandard port stays in place.
+export function sslFields(name: Source, ssl: boolean, current: Endpoint) {
+  const standard = current.port === servicePort(name, current.ssl);
+  return { ssl, port: standard ? servicePort(name, ssl) : current.port };
 }
 
 // A pasted Docker address can reuse the selected application port. Never
 // inherit an implicit web port when switching from an IPv4 destination.
-export function hostFields(name: Source, host: string, current: Endpoint) {
+export function hostFields(
+  name: Source,
+  host: string,
+  current: Endpoint,
+  ssl = current.ssl,
+) {
   if (
-    dockerHost(name, host) &&
+    host === dockerName(name) &&
     (!current.port ||
       (current.host !== host && ['80', '443'].includes(current.port)))
   )
-    return { host, port: String(ports.Lidarr) };
-  return { host, port: current.port };
+    return { host, port: servicePort(name, ssl) };
+  return { host, port: sslFields(name, ssl, current).port };
 }
 
 // Avoid URL normalization of alternate IPv4 forms, user information,
@@ -31,13 +40,13 @@ export function splitAddress(
   current = defaults(name),
 ): Endpoint | undefined {
   const parts =
-    /^(?:(https?):\/\/)?((?:\d{1,3}\.){3}\d{1,3}|lidarr)(?::([1-9]\d{0,4}))?((?:\/[a-z0-9_-]+)*\/?)$/i.exec(
+    /^(?:(https?):\/\/)?([a-z0-9.]+)(?::([1-9]\d{0,4}))?((?:\/[a-z0-9_-]+)*\/?)$/i.exec(
       value.trim(),
     );
   if (!parts) return;
   const [, scheme, host, port, path] = parts;
-  const named = dockerHost(name, host);
-  if (host.toLowerCase() === 'lidarr' && !named) return;
+  const named = host === dockerName(name);
+  if (!named && !ipv4.test(host)) return;
   const ssl = scheme ? scheme.toLowerCase() === 'https' : current.ssl;
   return {
     host,
@@ -48,14 +57,14 @@ export function splitAddress(
         ? ssl
           ? '443'
           : '80'
-        : hostFields(name, host, current).port),
+        : hostFields(name, host, current, ssl).port),
     base: path.replace(/\/$/, ''),
   };
 }
 
 function privateIPv4(host: string) {
   return (
-    /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) &&
+    ipv4.test(host) &&
     /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) &&
     host
       .split('.')
@@ -64,7 +73,7 @@ function privateIPv4(host: string) {
 }
 
 export function address(name: Source, { host, port, ssl, base }: Endpoint) {
-  const named = dockerHost(name, host);
+  const named = host === dockerName(name);
   if (
     (!named && !privateIPv4(host)) ||
     !/^[1-9]\d{0,4}$/.test(port) ||

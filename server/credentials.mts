@@ -1,3 +1,4 @@
+import { dockerName } from '../shared/service-address.mts';
 import { preferences } from './preferences.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { SetupService, Source } from '../shared/contracts.mts';
@@ -15,7 +16,7 @@ import {
   validateConnection,
 } from './connection-store.mts';
 import { ApiError } from './auth.mts';
-import { canonicalDockerLidarr, secret } from './remote.mts';
+import { canonicalDockerAddress, secret } from './remote.mts';
 import type { Read } from './service.mts';
 import type { Write } from './submission.mts';
 import { submissionWriter } from './submission-worker.mts';
@@ -76,7 +77,7 @@ export function runtimeIntegrations(
       locked: false,
     };
   const originalBase = env.LIDARR_URL
-    ? (canonicalDockerLidarr(env.LIDARR_URL) ??
+    ? (canonicalDockerAddress('Lidarr', env.LIDARR_URL) ??
       env.LIDARR_URL.replace(/\/?$/, '/'))
     : undefined;
   const saved = (name: Source) =>
@@ -244,9 +245,9 @@ export function runtimeIntegrations(
     } catch {
       throw new ApiError(
         400,
-        name === 'Lidarr'
-          ? 'Use a private IPv4 address or the Docker name lidarr, a valid port and a new service key. HTTP requires explicit approval.'
-          : 'Use a private IPv4 address, a valid port and a new service key. HTTP requires explicit approval.',
+        'Use a private IPv4 address or the Docker name ' +
+          dockerName(name) +
+          ', a valid port and a new service key. HTTP requires explicit approval.',
       );
     }
     return {

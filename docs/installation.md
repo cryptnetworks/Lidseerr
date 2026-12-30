@@ -18,15 +18,24 @@ docker compose ps
 Bootstrap creates the database and the first administrator. Type the same unique 15–256 character password twice at the hidden prompts. No setup token is involved. Keep the password out of arguments, environment variables and pipes. Wait for **Administrator created** before starting the service. A claimed database requires [recovery](#administrator-recovery) if you lose access.
 
 4. Open [http://127.0.0.1:5056](http://127.0.0.1:5056) on the host and sign in. For a remote server, first run `ssh -NT -L 127.0.0.1:5056:127.0.0.1:5056 user@server` from your workstation and open the same address there. Use the literal IPv4 address and port. Leave `PUBLIC_ORIGIN` unset for this first login.
-5. In **Setup**, connect Lidarr and optionally Plex, Jellyfin or Navidrome. Use a private IPv4 address reachable from the container or the [Docker service name for Lidarr](#lidarr-on-a-shared-docker-network). Prefer HTTPS with a trusted certificate for that IP. Approve HTTP only on a trusted isolated LAN because it exposes the key in transit. Enter the API key or token in the form, choose **Test connection**, select Lidarr's root folder and quality and metadata profiles or the music library, then **Save**. Choose **Finish setup**.
+5. In **Setup**, connect Lidarr and optionally Plex, Jellyfin or Navidrome. Use a private IPv4 address reachable from the container or the [matching Docker service name](#music-services-on-a-shared-docker-network). Prefer HTTPS with a trusted certificate for that IP or name. Approve HTTP only on a trusted isolated LAN because it exposes the key in transit. Enter the API key or token in the form, choose **Test connection**, select Lidarr's root folder and quality and metadata profiles or the music library, then **Save**. Choose **Finish setup**.
 
 Every signed-in member can browse each selected library. Review [provider scope](media-libraries.md), especially the Navidrome account, before sending one-use invitations from **People**. Media credentials do not grant Lidseerr login. The container needs no music or download mounts.
 
-## Lidarr on a shared Docker network
+## Music services on a shared Docker network
 
-When the containers share a trusted user-defined Docker network, paste `http://lidarr` into **Hostname or IP Address**. Check that **Port** shows `8686`, or enter the internal port Lidarr uses. Use the container port even if the host publishes a different one. Leave **URL Base** blank unless Lidarr uses a path prefix. Confirm HTTP only if you trust the network, then enter the API key last. Select **Test connection**, choose the folder and profiles and save. For TLS, use `https://lidarr:PORT` with a trusted certificate valid for `lidarr`.
+Lidseerr and the service must share a trusted user-defined Docker network. Each provider accepts exactly one lowercase service name or network alias. The v0.1.1 image supports `lidarr`. The three media aliases require a build containing the [unreleased changes](../CHANGELOG.md#unreleased).
 
-If the services are in different Compose projects, connect Lidseerr to the existing network where the Lidarr service has the exact name or alias `lidarr`. For example, merge this into the Lidseerr Compose file and replace `music-network` with the existing network name.
+| Service | Hostname | HTTP example | HTTP port | HTTPS port |
+| --- | --- | --- | --- | --- |
+| Lidarr | `lidarr` | `http://lidarr` | 8686 | 8686 |
+| Plex | `plex` | `http://plex` | 32400 | 32400 |
+| Jellyfin | `jellyfin` | `http://jellyfin` | 8096 | 8920 |
+| Navidrome | `navidrome` | `http://navidrome` | 4533 | 4533 |
+
+Paste a URL into **Hostname or IP Address** or enter the hostname and check **Use SSL** and **Port**. Prefer HTTPS when the service presents a trusted certificate valid for its Docker name. For example, `https://jellyfin` selects port 8920. Use the internal port even if the host publishes a different one. An explicit port and path, such as `http://navidrome:4534/music`, override the defaults. Leave **URL Base** empty unless the service uses a path prefix. Approve HTTP only on a trusted network. Enter the API key or token last, test, choose the music library or Lidarr profiles and save.
+
+If the services belong to different Compose projects, attach Lidseerr to the existing network where the provider has the matching name or alias. Merge this example into the Lidseerr Compose file and replace `music-network` with the existing network name.
 
 ```yaml
 services:
@@ -38,9 +47,9 @@ networks:
     name: music-network
 ```
 
-Docker must return a single private IPv4 address on an attached network. Protect network membership and the `lidarr` alias. A container that takes that name could receive the API key. Lidseerr checks the address again for each request. If the Docker name fails, check that both containers share a network and that only one peer owns the name. Other service names and public DNS names are unsupported.
+Docker must return a single private IPv4 address on an attached network. Only trusted containers should join that network. A container that takes a service name could receive its credential. Lidseerr checks the address again for each request. If the Docker name fails, check that both containers share a network and that only one peer owns the name. Other service names and public DNS names are unsupported.
 
-To change a saved IP connection, use **Settings → Services → Edit connection** and enter the key again. Changing the URL changes the scope of existing requests and import holds. Review pending work before switching. Keep writes disabled until you have reviewed the new destination and approvals.
+To replace a saved IP, open the provider’s Settings tab or **Settings → Services** for Lidarr. Choose **Edit connection**, enter the new URL and supply a fresh credential. Test and save the library selection again. Changing the Lidarr URL changes the scope of existing requests and import holds. Review pending work before switching. Keep writes disabled until you have reviewed the new destination and approvals.
 
 ## Access through a trusted proxy
 

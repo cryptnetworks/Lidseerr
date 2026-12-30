@@ -3,16 +3,25 @@ import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIPv4 } from 'node:net';
 import os from 'node:os';
+import type { Source } from '../shared/contracts.mts';
+import { dockerName } from '../shared/service-address.mts';
 import { boundedBytes, bytes } from './remote.mts';
 
 const dockerDNS = '127.0.0.11';
 const privateV4 = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 
-export class DockerPeerError extends Error {}
+export class DockerPeerError extends Error {
+  hint(source: Source) {
+    return `Docker must resolve ${dockerName(source)} to one private container on a shared network. Check the service name and network.`;
+  }
+}
 
 // Only the fixed service name in Docker's embedded DNS is eligible. Never
 // ask a host resolver to expand search domains or select an alternate peer.
-export async function dockerPeer(signal: AbortSignal): Promise<string> {
+export async function dockerPeer(
+  source: Source,
+  signal: AbortSignal,
+): Promise<string> {
   signal.throwIfAborted();
   if (!dns.getServers().includes(dockerDNS))
     throw new DockerPeerError('Docker DNS unavailable');
@@ -22,7 +31,7 @@ export async function dockerPeer(signal: AbortSignal): Promise<string> {
   signal.addEventListener('abort', cancel, { once: true });
   let answers: string[];
   try {
-    answers = await resolver.resolve4('lidarr');
+    answers = await resolver.resolve4(dockerName(source));
   } catch {
     throw new DockerPeerError('Docker DNS unavailable');
   } finally {
@@ -48,26 +57,43 @@ export async function dockerPeer(signal: AbortSignal): Promise<string> {
 
 type Write = { method: 'POST' | 'PUT'; body: string };
 
-// Both callers first validate the base with lidarrDestination and allowlist
-// the operation. Keep the same deadline and response limit for either route.
-export async function lidarrRequest(
+export function lidarrRequest(
   url: URL,
   key: string,
   timeout: number,
   max: number,
   write?: Write,
 ) {
+  return serviceRequest(
+    'Lidarr',
+    url,
+    {
+      'X-Api-Key': key,
+      ...(write && { 'Content-Type': 'application/json' }),
+    },
+    timeout,
+    max,
+    write,
+  );
+}
+
+// Callers validate the base with serviceDestination and allowlist the route.
+// Apply the same deadline and byte limit to private IPs and Docker peers.
+export async function serviceRequest(
+  source: Source,
+  url: URL,
+  headers: Record<string, string>,
+  timeout: number,
+  max: number,
+  payload?: Write | { method: 'POST'; body: URLSearchParams },
+) {
   const signal = AbortSignal.timeout(timeout);
-  const headers = {
-    'X-Api-Key': key,
-    ...(write && { 'Content-Type': 'application/json' }),
-  };
-  if (url.hostname !== 'lidarr') {
+  if (isIPv4(url.hostname)) {
     const response = await fetch(url, {
       redirect: 'error',
       signal,
       headers,
-      ...write,
+      ...payload,
     });
     return {
       data: await bytes(response, max),
@@ -75,9 +101,11 @@ export async function lidarrRequest(
     };
   }
 
+  if (url.hostname !== dockerName(source))
+    throw new DockerPeerError('Invalid Docker service name');
   // Connect once to the checked literal. Preserve Host and certificate name
   // for TLS, with no second DNS lookup, connection reuse, or redirect.
-  const peer = await dockerPeer(signal);
+  const peer = await dockerPeer(source, signal);
   const client = url.protocol === 'https:' ? https : http;
   const response = await new Promise<http.IncomingMessage>(
     (resolve, reject) => {
@@ -85,9 +113,9 @@ export async function lidarrRequest(
         {
           hostname: peer,
           port: url.port || (url.protocol === 'https:' ? 443 : 80),
-          servername: 'lidarr',
+          servername: url.hostname,
           path: url.pathname + url.search,
-          method: write?.method ?? 'GET',
+          method: payload?.method ?? 'GET',
           headers: { ...headers, Host: url.host },
           agent: false,
           signal,
@@ -95,7 +123,7 @@ export async function lidarrRequest(
         resolve,
       );
       request.on('error', reject);
-      request.end(write?.body);
+      request.end(payload?.body.toString());
     },
   );
   if (

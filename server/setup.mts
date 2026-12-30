@@ -4,6 +4,7 @@ import { ApiError, body } from './auth.mts';
 import { digest, token, transaction } from './database.mts';
 import type { Library, MediaCandidate } from './media.mts';
 import { recordHealth } from './health.mts';
+import { DockerPeerError } from './service-request.mts';
 import { inspectLidarr } from './lidarr-setup.mts';
 import type {
   ConnectionSettings,
@@ -113,7 +114,9 @@ export function setupRegistry(
       const result = await service.inspect();
       if (!result.libraries.length) throw Error();
       return result;
-    } catch {
+    } catch (error) {
+      if (error instanceof DockerPeerError)
+        throw new ApiError(409, error.hint(source));
       throw new ApiError(
         502,
         'Cannot list music libraries. Check the server, key, permissions and music folders.',

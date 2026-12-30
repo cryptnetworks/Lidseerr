@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import dns from 'node:dns/promises';
 import { EventEmitter, once } from 'node:events';
 import {
   mkdirSync,
@@ -9,9 +10,11 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import http from 'node:http';
+import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { Readable } from 'node:stream';
 import { test, type TestContext } from 'node:test';
 import { inspect } from 'node:util';
 import type {
@@ -20,8 +23,8 @@ import type {
   Source,
 } from '../shared/contracts.mts';
 import { runtimeIntegrations } from './credentials.mts';
-import { DockerPeerError } from './docker-lidarr.mts';
 import { digest, migrate } from './database.mts';
+import { DockerPeerError } from './service-request.mts';
 import { application, connection } from './server.mts';
 
 const origin = 'http://127.0.0.1:5056';
@@ -93,7 +96,7 @@ async function fixture(
   const remote: { root: number; before?: (path: string) => Promise<void> } = {
     root: 1,
   };
-  t.mock.method(globalThis, 'fetch', async (target: URL, init: RequestInit) => {
+  async function respond(target: URL, init: RequestInit) {
     const headers = new Headers(init.headers);
     const supplied =
       headers.get('x-api-key') ??
@@ -149,7 +152,8 @@ async function fixture(
     return entries[path]
       ? Response.json(entries[path])
       : new Response(null, { status: 404 });
-  });
+  }
+  t.mock.method(globalThis, 'fetch', respond);
 
   const start = () => {
     const runtime = runtimeIntegrations(db, env, connect, data);
@@ -270,6 +274,7 @@ async function fixture(
     settings,
     calls,
     remote,
+    respond,
     restart,
     externalKey,
   };
@@ -353,6 +358,125 @@ test('only Lidarr accepts its Docker alias and reloads the canonical destination
   await call('setup/check', { source });
   await health(source);
   await stage(source, { url: canonical });
+});
+
+for (const [source, defaultPort] of [
+  ['Plex', 32400],
+  ['Jellyfin', 8096],
+  ['Navidrome', 4533],
+] as const) {
+  test(`${source} alone accepts its Docker name and retains the selected music library and port after restart`, async (t) => {
+    const { call, stage, status, restart, calls, respond } = await fixture(t);
+    const host = source.toLowerCase();
+    const alias = 'http://' + host;
+    const peer = '172.21.0.7';
+    t.mock.method(os, 'networkInterfaces', () => ({
+      eth0: [
+        {
+          family: 'IPv4',
+          address: '172.21.0.2',
+          cidr: '172.21.0.2/16',
+          internal: false,
+        },
+      ],
+    }));
+    t.mock.method(dns, 'getServers', () => ['127.0.0.11']);
+    const resolve = t.mock.method(
+      dns.Resolver.prototype,
+      'resolve4',
+      async (name: string) => {
+        assert.equal(name, host);
+        return [peer];
+      },
+    );
+    let port: number;
+    t.mock.method(
+      http,
+      'request',
+      (options: http.RequestOptions, done: (response: unknown) => void) => {
+        const headers = new Headers(options.headers as Record<string, string>);
+        assert.equal(options.hostname, peer);
+        assert.equal(Number(options.port), port);
+        assert.equal(options.method, source === 'Navidrome' ? 'POST' : 'GET');
+        if (source === 'Navidrome')
+          assert.match(
+            headers.get('content-type') ?? '',
+            /^application\/x-www-form-urlencoded/,
+          );
+        assert.equal(
+          headers.get('host'),
+          port === 80 ? host : host + ':' + port,
+        );
+        const target = new URL(options.path!, alias + ':' + port);
+        const request = new EventEmitter();
+        return Object.assign(request, {
+          async end(body?: string) {
+            try {
+              const answer = await respond(target, {
+                headers,
+                body: new URLSearchParams(body),
+              });
+              const stream = Readable.from([await answer.bytes()]);
+              done(
+                Object.assign(stream, {
+                  statusCode: answer.status,
+                  headers: Object.fromEntries(answer.headers),
+                }),
+              );
+            } catch (error) {
+              request.emit('error', error);
+            }
+          },
+        });
+      },
+    );
+    for (const other of sources)
+      if (other !== source)
+        await call(route, { ...input(other), url: alias, allowHttp: '1' }, 400);
+    await call(route, { ...input(source), url: alias }, 400);
+    await call(
+      route,
+      { ...input(source), url: 'http://' + source, allowHttp: '1' },
+      400,
+    );
+    assert.equal(resolve.mock.callCount(), 0);
+    for (port of [defaultPort, 80]) {
+      const address = port === 80 ? alias + ':80' : alias;
+      const saved = await stage(source, { url: address, allowHttp: '1' });
+      await call('setup/save', saved);
+      await restart();
+      const service = (await status()).services.find((s) => s.name === source)!;
+      assert.equal(service.connection?.url, alias + ':' + port + '/');
+      assert.equal(service.verified?.selection.library, music[source]);
+      await call('setup/check', { source });
+      const feed = await call(
+        'discover',
+        { source, query: '', artist: '' },
+        200,
+        2,
+      );
+      assert.equal(feed.shelves[0].items[0].title, source + ' Album');
+    }
+    assert.ok(calls.length > 0 && calls.every((c) => c.key === key(source)));
+    assert.equal(resolve.mock.callCount(), calls.length);
+  });
+}
+
+test('missing Docker DNS explains how to connect Plex without saving its token', async (t) => {
+  const { call, calls, settings } = await fixture(t);
+  t.mock.method(dns, 'getServers', () => []);
+  const result = await call(
+    route,
+    {
+      ...input('Plex'),
+      url: 'http://plex',
+      allowHttp: '1',
+    },
+    409,
+  );
+  assert.match(result.error, /Docker must resolve plex /);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(settings(), []);
 });
 
 test('setup explains Docker DNS and timeout failures without leaking the upstream error or saving a key', async (t) => {

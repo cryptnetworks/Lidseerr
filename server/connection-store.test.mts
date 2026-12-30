@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Source } from '../shared/contracts.mts';
 import { runtimeIntegrations } from './credentials.mts';
+import { mediaScope } from './media.mts';
 import { digest, migrate, transaction } from './database.mts';
 import {
   loadManaged,
@@ -173,6 +174,72 @@ test('only Lidarr accepts the exact Docker alias, with HTTP consent and explicit
   assert.throws(() =>
     validateConnection('https://lidarr', '8686', false, 'Lidarr'),
   );
+});
+
+test('operator media aliases use the same scoped addresses and HTTP approval as managed settings', (t) => {
+  const { db, dir, operator } = fixture(t);
+  for (const [name, host, plain, tls] of [
+    ['Plex', 'plex', 32400, 32400],
+    ['Jellyfin', 'jellyfin', 8096, 8920],
+    ['Navidrome', 'navidrome', 4533, 4533],
+  ] as const) {
+    const prefix = name.toUpperCase();
+    const runtime = (address: string, allow = false) =>
+      runtimeIntegrations(
+        db,
+        {
+          [prefix + '_URL']: address,
+          [prefix + '_KEY_FILE']: operator,
+          [prefix + '_ALLOW_PRIVATE_HTTP']: allow ? '1' : '0',
+        },
+        () => assert.fail('Unexpected Lidarr connection'),
+        dir,
+      );
+    assert.throws(() => runtime('http://' + host));
+    for (const other of [
+      'lidarr',
+      'plex',
+      'jellyfin',
+      'navidrome',
+      host + '.local',
+      host + '.',
+      host + ':0',
+      host + ':65536',
+      'user@' + host,
+      host + '/..',
+    ]) {
+      if (other === host) continue;
+      assert.throws(() => runtime('https://' + other));
+      assert.throws(() =>
+        validateConnection('https://' + other, key, false, name),
+      );
+    }
+    for (const [scheme, port, web] of [
+      ['http', plain, 80],
+      ['https', tls, 443],
+    ] as const) {
+      const short = scheme + '://' + host;
+      const http = scheme === 'http';
+      const expected = short + ':' + port + '/music/';
+      const provisioned = runtime(short + '/music', http);
+      const { scope } = provisioned.candidates[0];
+      assert.equal(provisioned.settings!.describe(name).url, expected);
+      assert.equal(
+        validateConnection(short + '/music', key, http, name),
+        expected,
+      );
+      assert.equal(scope, mediaScope(name, expected));
+      assert.equal(
+        scope,
+        provisioned.settings!.stage(name, expected, key, http).scope,
+      );
+      const explicit = short + ':' + web + '/music/';
+      const alternate = runtime(explicit, http);
+      assert.equal(alternate.settings!.describe(name).url, explicit);
+      assert.equal(alternate.candidates[0].scope, mediaScope(name, explicit));
+      assert.notEqual(alternate.candidates[0].scope, scope);
+    }
+  }
 });
 
 test('a staged Docker connection binds its key and scope to the exact saved port across restarts', (t) => {

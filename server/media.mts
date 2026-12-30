@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { Source, Music, Shelf } from '../shared/contracts.mts';
-import { privateDestination, bytes, secret } from './remote.mts';
+import {
+  canonicalDockerAddress,
+  serviceDestination,
+  secret,
+} from './remote.mts';
+import { DockerPeerError, serviceRequest } from './service-request.mts';
 
 export type Library = {
   name: Source;
@@ -61,7 +66,12 @@ function client(
   http: boolean,
   timeout?: () => number,
 ) {
-  const base = privateDestination(address.replace(/\/?$/, '/'), key, http);
+  const base = serviceDestination(
+    name,
+    address.replace(/\/?$/, '/'),
+    key,
+    http,
+  );
   const nav = name === 'Navidrome';
   async function send(
     path: string,
@@ -75,6 +85,8 @@ function client(
     };
     let body: URLSearchParams | undefined;
     if (nav) {
+      headers['Content-Type'] =
+        'application/x-www-form-urlencoded;charset=UTF-8';
       body = new URLSearchParams({
         ...params,
         apiKey: key,
@@ -98,14 +110,15 @@ function client(
           '"';
       }
     }
-    const response = await fetch(url, {
-      method: nav ? 'POST' : 'GET',
+    const { data } = await serviceRequest(
+      name,
+      url,
       headers,
-      body,
-      redirect: 'error',
-      signal: AbortSignal.timeout(timeout?.() ?? 12000),
-    });
-    return bytes(response, image ? 2_000_000 : 4_000_000);
+      timeout?.() ?? 12000,
+      image ? 2_000_000 : 4_000_000,
+      body ? { method: 'POST', body } : undefined,
+    );
+    return data;
   }
   async function get(path: string, params: Record<string, string>) {
     const result = fields(JSON.parse((await send(path, params)).toString()));
@@ -114,7 +127,7 @@ function client(
     if (data.status !== 'ok') throw Error('Navidrome unavailable');
     return data;
   }
-  return { base, send, get, nav };
+  return { send, get, nav };
 }
 
 const sectionPattern = /^[1-9]\d{0,8}$/;
@@ -308,9 +321,11 @@ function versionNumber(raw: unknown) {
 }
 
 export function mediaScope(name: Provider, address: string) {
-  const base = new URL(address.replace(/\/?$/, '/'));
+  const base =
+    canonicalDockerAddress(name, address) ??
+    new URL(address.replace(/\/?$/, '/')).href;
   return createHash('sha256')
-    .update(JSON.stringify([name, base.href]))
+    .update(JSON.stringify([name, base]))
     .digest('hex');
 }
 
@@ -322,10 +337,10 @@ export function candidate(
   http: boolean,
   timeout?: () => number,
 ): MediaCandidate {
-  const { base, get } = client(name, url, key, http, timeout);
+  const { get } = client(name, url, key, http, timeout);
   const defaultId = libraryId(name, section);
   if (section && !defaultId) throw Error('Invalid library ID for ' + name);
-  const scope = mediaScope(name, base.href);
+  const scope = mediaScope(name, url);
   async function inspect() {
     const libraries: Choice[] = [];
     const seen = new Set<string>();
@@ -397,10 +412,11 @@ export function candidate(
     async inspect() {
       try {
         return await inspect();
-      } catch {
-        // Upstream errors and JSON parse failures can include secrets or paths.
-        throw Error('Could not inspect ' + name + ' music libraries.');
+      } catch (error) {
+        if (error instanceof DockerPeerError) throw error;
       }
+      // Do not attach the upstream error. It may contain a key or private path.
+      throw Error('Could not inspect ' + name + ' music libraries.');
     },
     connect(id) {
       const selected = libraryId(name, id);
@@ -427,7 +443,7 @@ export function mediaCandidates(
     result.push(
       create(
         name,
-        url,
+        canonicalDockerAddress(name, url) ?? url,
         file,
         section,
         env[prefix + '_ALLOW_PRIVATE_HTTP'] === '1',

@@ -36,7 +36,7 @@ Run `pnpm init-db` only once. Open [Lidseerr directly on loopback](http://127.0.
 
 ## Connect your library
 
-Use **Setup** to connect Lidarr, Plex, Jellyfin or Navidrome directly. Enter the private IPv4 address, port and API key or Plex token. For Lidarr on a [shared Docker network](docs/installation.md#lidarr-on-a-shared-docker-network), paste `http://lidarr` to use port 8686. Choose **Test connection**, then select the Lidarr root folder and profiles or the music library to share. **Save** applies each service immediately. All services are optional. **Finish setup** opens Discover.
+Use **Setup** to connect Lidarr, Plex, Jellyfin or Navidrome directly. Enter a private IPv4 address and port or use a [shared Docker network](docs/installation.md#music-services-on-a-shared-docker-network). The v0.1.1 image accepts `http://lidarr`. The development build also accepts `http://plex`, `http://jellyfin` and `http://navidrome` for the matching provider. Enter the API key or Plex token last. Choose **Test connection**, then select the Lidarr root folder and profiles or the music library to share. **Save** applies each service immediately. All services are optional. **Finish setup** opens Discover.
 
 To change connections later, open **Settings → Services** for Lidarr or the **Plex**, **Jellyfin** or **Navidrome** tab. See the [four-service setup guide](docs/media-libraries.md) for transport requirements, operator controls and disconnect behavior.
 

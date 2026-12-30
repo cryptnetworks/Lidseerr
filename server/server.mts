@@ -32,8 +32,8 @@ import { readFileSync } from 'node:fs';
 import { openDatabase, dataDir, firstAdminPending } from './database.mts';
 import { accounts, ApiError, body } from './auth.mts';
 import { DatabaseSync } from 'node:sqlite';
-import { lidarrDestination } from './remote.mts';
-import { lidarrRequest } from './docker-lidarr.mts';
+import { serviceDestination } from './remote.mts';
+import { lidarrRequest } from './service-request.mts';
 import { type Read } from './service.mts';
 
 const version: string = JSON.parse(
@@ -46,7 +46,7 @@ export function connection(
   http = false,
   timeout?: () => number,
 ): Read {
-  const url = lidarrDestination(address, key, http);
+  const url = serviceDestination('Lidarr', address, key, http);
   return async (route, params) => {
     const catalog = route === 'artist' && !params;
     const oneParam = Object.keys(params ?? {}).length === 1;

@@ -6,12 +6,13 @@ import https from 'node:https';
 import os from 'node:os';
 import { Readable } from 'node:stream';
 import { test, type TestContext } from 'node:test';
-import { dockerPeer, lidarrRequest } from './docker-lidarr.mts';
+import { dockerPeer, lidarrRequest } from './service-request.mts';
 import { connection } from './server.mts';
+import { mediaLibrary } from './media.mts';
 import { submissionWriter } from './submission-worker.mts';
 
 const key = 'synthetic-lidarr-key';
-function network(t: TestContext) {
+function network(t: TestContext, alias = 'lidarr') {
   const state = {
     dns: ['127.0.0.11'],
     results: ['172.21.0.7'],
@@ -34,7 +35,7 @@ function network(t: TestContext) {
     dns.Resolver.prototype,
     'resolve4',
     async function (this: dns.Resolver, host: string) {
-      assert.equal(host, 'lidarr');
+      assert.equal(host, alias);
       assert.deepEqual(this.getServers(), ['127.0.0.11']);
       state.lookups++;
       return state.results;
@@ -95,7 +96,9 @@ test('Docker lookups reject unavailable, ambiguous, self and off-network answers
     state.results = answers;
     await assert.rejects(read('system/status'), /Invalid Docker peer/);
   }
-  await assert.rejects(dockerPeer(AbortSignal.abort()), { name: 'AbortError' });
+  await assert.rejects(dockerPeer('Lidarr', AbortSignal.abort()), {
+    name: 'AbortError',
+  });
   assert.deepEqual(sent, []);
 });
 
@@ -165,3 +168,61 @@ test('Docker requests fail closed on redirects, non-success statuses and overlon
   await assert.rejects(lidarrRequest(url, key, 1000, 2), /size limit/);
   assert.equal(sent.length, 4);
 });
+
+for (const [name, alias, section, port, path] of [
+  ['Plex', 'plex', '3', 32400, 'library/metadata/7/thumb'],
+  [
+    'Jellyfin',
+    'jellyfin',
+    'a'.repeat(32),
+    8920,
+    'Items/7/Images/Primary?maxWidth=400',
+  ],
+  ['Navidrome', 'navidrome', 'account', 4533, 'rest/getCoverArt'],
+] as const) {
+  test(
+    name +
+      ' artwork uses the approved Docker peer and TLS name for each request',
+    async (t) => {
+      const { state, sent } = network(t, alias);
+      const token = 'synthetic-' + alias + '-key';
+      const library = mediaLibrary(
+        name,
+        'https://' + alias + '/music',
+        token,
+        section,
+      );
+      state.results = ['192.168.99.8'];
+      await assert.rejects(library.image('7'), /Invalid Docker peer/);
+      assert.equal(sent.length, 0);
+      state.results = ['172.21.0.8'];
+      state.body = 'art';
+      assert.equal((await library.image('7')).toString(), state.body);
+      state.results = ['172.21.0.9'];
+      state.code = 302;
+      await assert.rejects(library.image('7'), /Upstream unavailable/);
+      assert.deepEqual(
+        sent.map((r) => r.hostname),
+        ['172.21.0.8', '172.21.0.9'],
+      );
+      for (const req of sent) {
+        const headers = req.headers as http.OutgoingHttpHeaders;
+        assert.equal(headers.Host, alias + ':' + port);
+        assert.equal(req.path, '/music/' + path);
+        assert.equal(req.servername, alias);
+        assert.notEqual(req.rejectUnauthorized, false);
+        assert.equal(req.agent, false);
+        if (name === 'Plex') assert.equal(headers['X-Plex-Token'], token);
+        if (name === 'Jellyfin')
+          assert.ok(
+            headers.Authorization?.toString().includes('Token="' + token + '"'),
+          );
+        if (name === 'Navidrome') {
+          assert.equal(req.method, 'POST');
+          assert.equal(new URLSearchParams(req.body).get('apiKey'), token);
+          assert.ok(!JSON.stringify(headers).includes(token));
+        }
+      }
+    },
+  );
+}

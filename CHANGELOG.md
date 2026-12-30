@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Plex, Jellyfin and Navidrome now accept their own Docker service names in Setup, Settings and operator configuration. The short URLs are `http://plex`, `http://jellyfin` and `http://navidrome`. Each connection still needs its own HTTP approval.
+- Existing IP connections need no changes or database migration. Before returning to v0.1.1, change any new media aliases back to private IPs or restore the pre-upgrade backup.
+
 ## v0.1.1
 
 - Fixed [#62](https://github.com/cryptnetworks/Lidseerr/issues/62). Lidarr setup and service settings now accept `http://lidarr` on a shared Docker network. The default port is 8686. The saved name follows container address changes.
