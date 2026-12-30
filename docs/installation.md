@@ -4,8 +4,8 @@ Use a trusted Linux **amd64** or **arm64** host with a current Docker Engine (28
 
 ## Fresh installation
 
-1. Open the [v0.1.1 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.1.1) and [verify its image and release evidence](release-verification.md). If the release is unavailable or verification fails, stop. Use the previously verified build for an existing installation.
-2. Create a private directory, save the tagged [Compose file](../compose.yaml) there as `compose.yaml` and run the commands below from that directory. Keep the directory and Compose project name stable so future deployments find the same volume. The default image is `ghcr.io/cryptnetworks/lidseerr:v0.1.1`. To pin a verified digest, put `LIDSEERR_IMAGE=ghcr.io/cryptnetworks/lidseerr@sha256:…` in a private `.env`, replacing the ellipsis with the verified digest.
+1. Open the [v0.1.2 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.1.2) and [verify its image and release evidence](release-verification.md). If the release is unavailable or verification fails, stop. Use the previously verified build for an existing installation.
+2. Create a private directory, save the tagged [Compose file](../compose.yaml) there as `compose.yaml` and run the commands below from that directory. Keep the directory and Compose project name stable so future deployments find the same volume. The default image is `ghcr.io/cryptnetworks/lidseerr:v0.1.2`. To pin a verified digest, put `LIDSEERR_IMAGE=ghcr.io/cryptnetworks/lidseerr@sha256:…` in a private `.env`, replacing the ellipsis with the verified digest.
 3. In an interactive terminal, replace `operator` with your administrator username. Run each command only after the previous one succeeds.
 
 ```sh
@@ -24,7 +24,7 @@ Every signed-in member can browse each selected library. Review [provider scope]
 
 ## Music services on a shared Docker network
 
-Lidseerr and the service must share a trusted user-defined Docker network. Each provider accepts exactly one lowercase service name or network alias. The v0.1.1 image supports `lidarr`. The three media aliases require a build containing the [unreleased changes](../CHANGELOG.md#unreleased).
+Lidseerr and the service must share a trusted user-defined Docker network. Each provider accepts exactly one lowercase service name or network alias. The three media library aliases require Lidseerr v0.1.2 or later.
 
 | Service | Hostname | HTTP example | HTTP port | HTTPS port |
 | --- | --- | --- | --- | --- |

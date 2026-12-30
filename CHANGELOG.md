@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.1.2
 
 - Plex, Jellyfin and Navidrome now accept their own Docker service names in Setup, Settings and operator configuration. The short URLs are `http://plex`, `http://jellyfin` and `http://navidrome`. Each connection still needs its own HTTP approval.
+- Lidseerr resolves each provider’s name through Docker on every request. Custom ports and URL bases are preserved across restarts. Jellyfin defaults to 8096 over HTTP and 8920 over HTTPS.
+- Updated the Alpine musl runtime to 1.2.6-r9 for amd64 and arm64 builds.
 - Existing IP connections need no changes or database migration. Before returning to v0.1.1, change any new media aliases back to private IPs or restore the pre-upgrade backup.
 
 ## v0.1.1

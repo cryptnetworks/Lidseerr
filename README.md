@@ -8,7 +8,7 @@ When an import stalls, [Import Assistance](docs/import-assistance.md) compares t
 
 ## Install with Docker Compose
 
-For Linux amd64 or arm64, start with the [v0.1.1 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.1.1), [verify the image](docs/release-verification.md) and follow the [installation guide](docs/installation.md). If the release or evidence is missing, wait for a verified release. From the directory containing the tagged [compose.yaml](compose.yaml), run these commands for a **new** installation.
+For Linux amd64 or arm64, start with the [v0.1.2 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.1.2), [verify the image](docs/release-verification.md) and follow the [installation guide](docs/installation.md). If the release or evidence is missing, wait for a verified release. From the directory containing the tagged [compose.yaml](compose.yaml), run these commands for a **new** installation.
 
 ```sh
 docker compose pull lidseerr
@@ -36,7 +36,7 @@ Run `pnpm init-db` only once. Open [Lidseerr directly on loopback](http://127.0.
 
 ## Connect your library
 
-Use **Setup** to connect Lidarr, Plex, Jellyfin or Navidrome directly. Enter a private IPv4 address and port or use a [shared Docker network](docs/installation.md#music-services-on-a-shared-docker-network). The v0.1.1 image accepts `http://lidarr`. The development build also accepts `http://plex`, `http://jellyfin` and `http://navidrome` for the matching provider. Enter the API key or Plex token last. Choose **Test connection**, then select the Lidarr root folder and profiles or the music library to share. **Save** applies each service immediately. All services are optional. **Finish setup** opens Discover.
+Use **Setup** to connect Lidarr, Plex, Jellyfin or Navidrome directly. Enter a private IPv4 address and port or use a [shared Docker network](docs/installation.md#music-services-on-a-shared-docker-network). Paste the matching Docker URL (`http://lidarr`, `http://plex`, `http://jellyfin` or `http://navidrome`). Prefer HTTPS when supported. HTTP requires separate approval for each service. Enter the API key or Plex token last. Choose **Test connection**, then select the Lidarr root folder and profiles or the music library to share. **Save** applies each service immediately. All services are optional. **Finish setup** opens Discover.
 
 To change connections later, open **Settings → Services** for Lidarr or the **Plex**, **Jellyfin** or **Navidrome** tab. See the [four-service setup guide](docs/media-libraries.md) for transport requirements, operator controls and disconnect behavior.
 
@@ -59,7 +59,7 @@ Use only libraries intended for **every signed-in user**. Media connections do n
 
 | Variable | Purpose |
 | --- | --- |
-| LIDSEERR_IMAGE | Compose image override. Defaults to `ghcr.io/cryptnetworks/lidseerr:v0.1.1`. Pin the verified digest for repeatable deployments. |
+| LIDSEERR_IMAGE | Compose image override. Defaults to `ghcr.io/cryptnetworks/lidseerr:v0.1.2`. Pin the verified digest for repeatable deployments. |
 | LIDSEERR_DATA | Local persistent directory, default `~/.lidseerr` from source. Compose mounts its private volume at `/data`. |
 | LIDSEERR_BIND | Defaults to `127.0.0.1` from source. Compose uses `0.0.0.0` inside its private bridge only after terminal setup. |
 | PORT | Application port, default 5056. |

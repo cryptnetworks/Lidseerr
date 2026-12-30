@@ -1,6 +1,6 @@
-# Verify Lidseerr v0.1.1
+# Verify Lidseerr v0.1.2
 
-The Linux arm64 and amd64 images share a single versioned tag in GitHub Container Registry. Use the digest from the [published release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.1.1). The tag selects the native image automatically. An index digest identifies the whole release. Each platform also has its own manifest digest and Docker image ID.
+The Linux arm64 and amd64 images share a single versioned tag in GitHub Container Registry. Use the digest from the [published release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.1.2). The tag selects the native image automatically. An index digest identifies the whole release. Each platform also has its own manifest digest and Docker image ID.
 
 ## Verify before installing
 
@@ -9,10 +9,10 @@ Use GitHub CLI, Cosign 3, Docker, jq and sha256sum on a trusted machine. Set `ex
 ```sh
 set -eu
 : "${expected:?set the published OCI index digest}"
-mkdir lidseerr-v0.1.1
-cd lidseerr-v0.1.1
-gh release download v0.1.1 --repo cryptnetworks/Lidseerr
-identity='https://github.com/cryptnetworks/Lidseerr/.github/workflows/checks.yml@refs/tags/v0.1.1'
+mkdir lidseerr-v0.1.2
+cd lidseerr-v0.1.2
+gh release download v0.1.2 --repo cryptnetworks/Lidseerr
+identity='https://github.com/cryptnetworks/Lidseerr/.github/workflows/checks.yml@refs/tags/v0.1.2'
 issuer='https://token.actions.githubusercontent.com'
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" SHA256SUMS
@@ -48,12 +48,12 @@ Confirm the revision against the release notes. The evidence also contains the p
 
 ## Offline transfer
 
-The release includes `lidseerr-v0.1.1-linux-arm64.tar` and `lidseerr-v0.1.1-linux-amd64.tar`. Verify the full release on a connected host, then transfer the signed checksums, matching evidence and native archive over a trusted channel. Recheck the archive checksum after transfer.
+The release includes `lidseerr-v0.1.2-linux-arm64.tar` and `lidseerr-v0.1.2-linux-amd64.tar`. Verify the full release on a connected host, then transfer the signed checksums, matching evidence and native archive over a trusted channel. Recheck the archive checksum after transfer.
 
 ```sh
 arch=amd64  # or arm64
-docker load -i "lidseerr-v0.1.1-linux-$arch.tar"
-export LIDSEERR_IMAGE="lidseerr:v0.1.1-$arch"
+docker load -i "lidseerr-v0.1.2-linux-$arch.tar"
+export LIDSEERR_IMAGE="lidseerr:v0.1.2-$arch"
 test "$(docker image inspect -f '{{.Id}}' "$LIDSEERR_IMAGE")" = "$(cat "evidence/$arch/config.txt")"
 ```
 
