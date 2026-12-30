@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,7 +25,7 @@ import type {
 } from '../shared/contracts.mts';
 import { runtimeIntegrations } from './credentials.mts';
 import { digest, migrate } from './database.mts';
-import { DockerPeerError } from './service-request.mts';
+import { ServiceDnsError } from './service-request.mts';
 import { application, connection } from './server.mts';
 
 const origin = 'http://127.0.0.1:5056';
@@ -244,7 +245,11 @@ async function fixture(
         : { root: '1', quality: '2', metadata: '3' }),
     };
   }
-  async function health(source: Source, expected = key(source)) {
+  async function health(
+    source: Source,
+    expected = key(source),
+    target = url[source],
+  ) {
     const offset = calls.length;
     const result = await call('integrations/test', {
       source,
@@ -257,9 +262,7 @@ async function fixture(
     const checked = calls.slice(offset);
     assert.ok(
       checked.length > 0 &&
-        checked.every(
-          (c) => c.url.startsWith(url[source]) && c.key === expected,
-        ),
+        checked.every((c) => c.url.startsWith(target) && c.key === expected),
       'Incorrect active destination or credential',
     );
   }
@@ -360,6 +363,34 @@ test('only Lidarr accepts its Docker alias and reloads the canonical destination
   await stage(source, { url: canonical });
 });
 
+function fixtureRequest(
+  target: URL,
+  headers: Headers,
+  respond: (target: URL, init: RequestInit) => Promise<Response>,
+  done: (response: unknown) => void,
+) {
+  const request = new EventEmitter();
+  return Object.assign(request, {
+    async end(body?: string) {
+      try {
+        const answer = await respond(target, {
+          headers,
+          body: new URLSearchParams(body),
+        });
+        const stream = Readable.from([await answer.bytes()]);
+        done(
+          Object.assign(stream, {
+            statusCode: answer.status,
+            headers: Object.fromEntries(answer.headers),
+          }),
+        );
+      } catch (error) {
+        request.emit('error', error);
+      }
+    },
+  });
+}
+
 for (const [source, defaultPort] of [
   ['Plex', 32400],
   ['Jellyfin', 8096],
@@ -408,26 +439,7 @@ for (const [source, defaultPort] of [
           port === 80 ? host : host + ':' + port,
         );
         const target = new URL(options.path!, alias + ':' + port);
-        const request = new EventEmitter();
-        return Object.assign(request, {
-          async end(body?: string) {
-            try {
-              const answer = await respond(target, {
-                headers,
-                body: new URLSearchParams(body),
-              });
-              const stream = Readable.from([await answer.bytes()]);
-              done(
-                Object.assign(stream, {
-                  statusCode: answer.status,
-                  headers: Object.fromEntries(answer.headers),
-                }),
-              );
-            } catch (error) {
-              request.emit('error', error);
-            }
-          },
-        });
+        return fixtureRequest(target, headers, respond, done);
       },
     );
     for (const other of sources)
@@ -436,12 +448,12 @@ for (const [source, defaultPort] of [
     await call(route, { ...input(source), url: alias }, 400);
     await call(
       route,
-      { ...input(source), url: 'http://' + source, allowHttp: '1' },
+      { ...input(source), url: 'http://' + source + '.', allowHttp: '1' },
       400,
     );
     assert.equal(resolve.mock.callCount(), 0);
     for (port of [defaultPort, 80]) {
-      const address = port === 80 ? alias + ':80' : alias;
+      const address = port === 80 ? alias + ':80' : 'http://' + source;
       const saved = await stage(source, { url: address, allowHttp: '1' });
       await call('setup/save', saved);
       await restart();
@@ -459,6 +471,101 @@ for (const [source, defaultPort] of [
     }
     assert.ok(calls.length > 0 && calls.every((c) => c.key === key(source)));
     assert.equal(resolve.mock.callCount(), calls.length);
+  });
+}
+
+for (const source of sources) {
+  test(`${source} sends credentials only to the approved DNS scope through save and restart`, async (t) => {
+    const { call, calls, stage, settings, status, restart, respond, health } =
+      await fixture(t);
+    const host = source.toLowerCase() + '-music.example.org';
+    const canonical = 'https://' + host + '/';
+    const edit = {
+      url: 'https://' + host.toUpperCase() + ':443',
+      allowHttp: '0',
+    };
+    const publicPeer = '1.1.1.1',
+      privatePeer = '10.5.1.4';
+    let peer = publicPeer;
+    t.mock.method(os, 'networkInterfaces', () => ({}));
+    t.mock.method(dns, 'getServers', () => ['192.168.40.1']);
+    const resolve = t.mock.method(
+      dns.Resolver.prototype,
+      'resolve4',
+      async (name: string) => {
+        assert.equal(name, host);
+        return [peer];
+      },
+    );
+    const transport = t.mock.method(
+      https,
+      'request',
+      (options: https.RequestOptions, done: (response: unknown) => void) => {
+        const headers = new Headers(options.headers as Record<string, string>);
+        assert.equal(options.hostname, peer);
+        assert.equal(options.servername, host);
+        assert.equal(headers.get('host'), host);
+        assert.equal(Number(options.port), 443);
+        assert.equal(options.rejectUnauthorized, true);
+        return fixtureRequest(
+          new URL(options.path!, canonical),
+          headers,
+          respond,
+          done,
+        );
+      },
+    );
+    t.mock.method(http, 'request', () =>
+      assert.fail('Unexpected unencrypted request'),
+    );
+    const form = { ...input(source), ...edit };
+    await call(route, { ...form, publicHost: 'example.org' }, 400);
+    assert.equal(resolve.mock.callCount(), 0);
+    const denied = await call(route, form, 409);
+    assert.match(denied.error, /approve the exact domain/);
+    assert.equal(transport.mock.callCount(), 0);
+    assert.deepEqual(settings(), []);
+    const approved = await stage(source, { ...edit, publicHost: host });
+    assert.deepEqual(settings(), []);
+    // Saving rechecks the original policy, including after a DNS change.
+    const before = transport.mock.callCount();
+    peer = privatePeer;
+    await call('setup/save', approved, 409);
+    assert.equal(transport.mock.callCount(), before);
+    assert.deepEqual(settings(), []);
+    peer = publicPeer;
+    await call(
+      'setup/save',
+      await stage(source, { ...edit, publicHost: host }),
+    );
+    await restart();
+    const saved = (await status()).services.find((s) => s.name === source)!;
+    assert.deepEqual(saved.connection, {
+      url: canonical,
+      publicHost: host,
+      allowHttp: false,
+      managed: true,
+      locked: false,
+    });
+    assert.ok(saved.verified);
+    await health(source, key(source), canonical);
+    assert.ok(calls.length > 0 && calls.every((c) => c.key === key(source)));
+    assert.equal(transport.mock.callCount(), calls.length);
+    // Replacing a public connection at the same URL requires a fresh key.
+    // An omitted publicHost always means private DNS.
+    peer = privatePeer;
+    const replacement = key('replacement');
+    const offset = calls.length;
+    await call(
+      'setup/save',
+      await stage(source, { ...edit, key: replacement }),
+    );
+    await restart();
+    const local = (await status()).services.find((s) => s.name === source)!;
+    assert.equal(local.connection?.publicHost, undefined);
+    await health(source, replacement, canonical);
+    assert.ok(calls.slice(offset).every((c) => c.key === replacement));
+    assert.equal(settings().length, 1);
   });
 }
 
@@ -482,14 +589,14 @@ test('missing Docker DNS explains how to connect Plex without saving its token',
 test('setup explains Docker DNS and timeout failures without leaking the upstream error or saving a key', async (t) => {
   const { call, remote, settings } = await fixture(t);
   for (const error of [
-    new DockerPeerError(marker),
+    new ServiceDnsError(marker),
     new DOMException(marker, 'TimeoutError'),
     new TypeError(marker, { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }),
   ]) {
     remote.before = async () => {
       throw error;
     };
-    const dns = error instanceof DockerPeerError;
+    const dns = error instanceof ServiceDnsError;
     const result = await call(route, input('Lidarr'), dns ? 409 : 504);
     assert.match(
       result.error,
@@ -516,7 +623,7 @@ test('unsafe destinations, implicit HTTP and incomplete settings are rejected be
   for (const bad of [
     { url: 'http://127.0.0.1:8686/' },
     { url: 'https://203.0.113.10/' },
-    { url: 'https://music.example/' },
+    { url: 'https://music..example/' },
     { url: 'https://192.168.40.10/?key=bad' },
     { allowHttp: '0' },
     { key: '' },

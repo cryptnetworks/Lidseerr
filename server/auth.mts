@@ -1,4 +1,6 @@
 import { argon2, randomBytes, timingSafeEqual } from 'node:crypto';
+import { profile } from './profile.mts';
+import { overrides, allowed } from './access.mts';
 import { preferences } from './preferences.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
@@ -232,7 +234,13 @@ export function accounts(
     }
     return {
       ...branding,
-      user: { id: user.id, username: user.username, role: user.role },
+      profile: profile(db, user.id),
+      user: {
+        id: user.id,
+        username: user.username,
+        role: user.role,
+        ...overrides(db, user),
+      },
       csrf: digest('csrf:' + req.cookies[name]),
       ...(user.role === 'admin'
         ? {
@@ -349,8 +357,25 @@ export function accounts(
         .all(Date.now()),
     };
   });
+  app.post('/api/v1/member/create', authLimit, async (req) => {
+    const actor = requireUser(req, 'recent');
+    const { username, password } = body(req, 'username', 'password');
+    validateUsername(username);
+    validate(password);
+    const stored = await derive(password);
+    return transaction(db, () => {
+      if (requireUser(req, 'recent').id !== actor.id) deny();
+      const id = addAccount(db, username, stored, 'listener');
+      event(actor.username, 'member-created', 'user:' + id);
+      return { ok: true };
+    });
+  });
   app.post('/api/v1/invite', async (req) => {
-    const user = requireUser(req, 'recent');
+    const active = session(req);
+    if (active && !allowed(db, active, 'accounts')) deny();
+    if (active && Date.now() - active.created > 300000)
+      throw new ApiError(403, 'Sign out and sign back in to manage access.');
+    const user = requireUser(req);
     body(req);
     const code = token();
     transaction(db, () => {

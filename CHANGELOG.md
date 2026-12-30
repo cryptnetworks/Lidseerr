@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.0
+
+- Review one or more albums, follow existing requests and track delivery from Discover. Request history includes filters, direct links, approval options, edition checks, queue estimates and a guarded retry.
+- Select multiple Plex or Jellyfin libraries, schedule scans and verify playback by artist, edition and tracks. Navidrome uses the connected account’s view.
+- Customize Discover, filter results, browse related music, keep a private watchlist, report issues and receive release notices. Staff can block music and manage issue threads.
+- Manage role defaults, individual access, bulk account changes, quota windows and delivery presets. Configure optional verified account email, browser devices and event preferences.
+- Inspect jobs, caches and redacted diagnostics. Add the app to a home screen. Spanish and Arabic cover core navigation and workflows with English fallback.
+- Open **Request music** from Discover or My Requests, including when a playback library is selected. Album details explain request restrictions and paused delivery.
+- Enable MusicBrainz search separately in Metadata Providers. Members choose when to search for artists and albums. Only an exact Lidarr artist and release-group match can enter the request flow.
+- Use custom hostnames and FQDNs for Lidarr, Plex, Jellyfin and Navidrome. DNS stays private by default. Public HTTPS requires approval for an exact domain. Recheck DNS and pin the address on every operation.
+- Schema 10 preserves existing connections and starts new network permissions, email recovery and playback scans off. Back up the stopped data directory before upgrade. Roll back with the previous image and its matching backup.
+
 ## v0.1.2
 
 - Plex, Jellyfin and Navidrome now accept their own Docker service names in Setup, Settings and operator configuration. The short URLs are `http://plex`, `http://jellyfin` and `http://navidrome`. Each connection still needs its own HTTP approval.

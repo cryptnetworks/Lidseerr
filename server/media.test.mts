@@ -164,12 +164,27 @@ for (const name of ['Plex', 'Jellyfin', 'Navidrome'] as const) {
 test('media destinations require scoped credentials and explicit HTTP opt-in per source', () => {
   for (const base of [
     'http://192.168.1.4/',
-    'https://example.org/',
+    'http://plex.home.arpa/',
+    'https://example..org/',
+    'https://localhost/',
+    'https://0x0a000001/',
+    'https://jellyfin/',
     'https://10.0.0.1/?key=bad',
     'https://u:p@10.0.0.1/',
     'http://169.254.169.254/',
   ])
     assert.throws(() => mediaLibrary('Plex', base, 'test', '1'));
+  assert.throws(() =>
+    mediaLibrary(
+      'Plex',
+      'https://example.org/',
+      'test',
+      '1',
+      false,
+      undefined,
+      'other.example.org',
+    ),
+  );
   assert.throws(() => mediaLibrary('Jellyfin', 'https://10.0.0.1/', 'test'));
   assert.throws(() => mediaCandidates({ PLEX_URL: 'https://10.0.0.1/' }));
   assert.deepEqual(mediaCandidates({}), []);

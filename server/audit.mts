@@ -9,6 +9,8 @@ const route = '/api/v1/events';
 const categories = {
   access: [
     'join',
+    'permissions',
+    'member-created',
     'invite',
     'revoke',
     'disable',
@@ -22,6 +24,13 @@ const categories = {
     'member-quota',
   ],
   configuration: [
+    'request-preset',
+    'maintenance-run',
+    'maintenance-cancel',
+    'maintenance-schedule',
+    'release-check',
+    'block-create',
+    'block-remove',
     'finish-setup',
     'channel.save',
     'channel.test',
@@ -34,12 +43,29 @@ const categories = {
     'request-quota',
     'staff-alerts',
     ...['Lidarr', 'Plex', 'Jellyfin', 'Navidrome'].flatMap((source) =>
-      ['test', 'configure', 'rotate', 'disconnect'].map(
-        (action) => action + '-' + source,
-      ),
+      [
+        'test',
+        'configure',
+        'rotate',
+        'disconnect',
+        'schedule',
+        'scan',
+        'cancel-scan',
+      ].map((action) => action + '-' + source),
     ),
   ],
   requests: [
+    'request-transfer',
+    'request-options',
+    'request-scheduled',
+    'request-retry',
+    'request-on-behalf',
+    'issue-create',
+    'issue-edit',
+    'issue-comment',
+    'issue-link',
+    'issue-resolve',
+    'issue-reopen',
     'request-created',
     'request-approved',
     'request-auto-approved',
@@ -94,7 +120,23 @@ const outcomes = new Set([
 // full audit period if a real account could have performed the action.
 const automated = `(actor='@worker' OR (actor='worker' AND NOT EXISTS
   (SELECT 1 FROM users WHERE username='worker')))`;
-const operational = `(${automated} AND action IN ('progress-check','detect','recheck'))`;
+const operational = `(${automated} AND action IN ('progress-check','detect','recheck','scan-Plex','scan-Jellyfin','scan-Navidrome'))`;
+const errors = ['failed', 'unavailable'];
+const warnings = [
+  'hold',
+  'stale',
+  'busy',
+  'conflict',
+  'review',
+  'unknown',
+  'partial',
+  'missing',
+  'unmatched',
+  'path',
+  'similarity',
+  'multiple',
+  'metadata',
+];
 function windows(now: number) {
   return { audit: now - 90 * day, operations: now - 30 * day };
 }
@@ -121,6 +163,8 @@ type Filter = {
   actor: string;
   request: string;
   before: string;
+  severity?: string;
+  query?: string;
 };
 const all: Filter = { category: '', actor: '', request: '', before: '' };
 function decimal(s: string) {
@@ -146,6 +190,12 @@ function entity(db: DatabaseSync, row: Row, action: string) {
     );
   }
   if (action === 'scan') return 'Import queue';
+  if (action === 'request-preset')
+    return key.startsWith('preset:') && decimal(key.slice(7))
+      ? 'Preset #' + key.slice(7)
+      : 'Preset';
+  if (action.startsWith('maintenance-')) return 'Housekeeping';
+  if (action === 'release-check') return 'Installation';
   if (action === 'invite' || action === 'revoke') return 'Invitation';
   if (
     action.startsWith('channel.') &&
@@ -199,25 +249,46 @@ function project(db: DatabaseSync, row: Row) {
     action,
     outcome,
     category,
+    severity: errors.includes(outcome)
+      ? 'error'
+      : warnings.includes(outcome)
+        ? 'warning'
+        : 'info',
     entity: entity(db, row, action),
   };
 }
 
 function page(db: DatabaseSync, filter: Filter, size: number) {
-  const { category, actor, request, before } = filter;
+  const {
+    category,
+    actor,
+    request,
+    before,
+    severity = '',
+    query = '',
+  } = filter;
   if (
     (category &&
       category !== 'operations' &&
       !Object.hasOwn(categories, category)) ||
     (actor && !username(actor) && actor !== '@worker') ||
     (before && !decimal(before)) ||
-    (request && !decimal(request))
+    (request && !decimal(request)) ||
+    !['', 'info', 'warning', 'error'].includes(severity) ||
+    query.length > 64 ||
+    /\p{C}/u.test(query)
   )
     throw new ApiError(
       400,
-      'Choose a category, exact username or numeric request number.',
+      'Use a valid activity filter and up to 64 search characters.',
     );
   const now = Date.now();
+  // Search only known event codes and outcomes, never an upstream body,
+  // private reference or arbitrary text from an unrecognized legacy event.
+  const normalize = (value: string) =>
+    value.toLowerCase().replace(/[._-]/g, ' ').trim();
+  const term = normalize(query);
+  const matches = (value: string) => normalize(value).includes(term);
   // Filter on the displayed principal, never an arbitrary legacy actor string.
   const rows = db
     .prepare(
@@ -241,6 +312,12 @@ function page(db: DatabaseSync, filter: Filter, size: number) {
         OR (e.automatic IS NOT 1 AND e.action IN (SELECT value FROM json_each(@actions))))
       AND (@actor='' OR e.principal=@actor COLLATE NOCASE)
       AND (@request=0 OR e.key='request:'||CAST(@request AS INTEGER) OR episode.requestId=@request)
+      AND (@term='' OR e.action IN (SELECT value FROM json_each(@matched))
+        OR (e.action IN (SELECT value FROM json_each(@known)) AND e.outcome IN (SELECT value FROM json_each(@outcomes))))
+      AND (@level='' OR @level=CASE
+        WHEN e.action IS NULL OR e.action NOT IN (SELECT value FROM json_each(@known)) THEN 'info'
+        WHEN e.outcome IN (SELECT value FROM json_each(@errors)) THEN 'error'
+        WHEN e.outcome IN (SELECT value FROM json_each(@warnings)) THEN 'warning' ELSE 'info' END)
     ORDER BY e.seq DESC LIMIT @limit
   `,
     )
@@ -251,6 +328,13 @@ function page(db: DatabaseSync, filter: Filter, size: number) {
       actor,
       request: Number(request),
       category,
+      level: severity,
+      term,
+      errors: JSON.stringify(errors),
+      warnings: JSON.stringify(warnings),
+      known: JSON.stringify([...actions.keys()]),
+      matched: JSON.stringify([...actions.keys()].filter(matches)),
+      outcomes: JSON.stringify([...outcomes].filter(matches)),
       actions: JSON.stringify(
         categories[category as keyof typeof categories] ?? [],
       ),
@@ -276,15 +360,42 @@ export function registerAudit(
       outcome,
     }));
   });
-  app.post(route + '/filter', async (req) => {
+  function filtered(req: FastifyRequest, limit: number) {
     authorize(req, 'admin');
-    const { category, actor, request, before } = body(
+    const { category, actor, request, before, severity, query } = body(
       req,
       'category',
       'actor',
       'request',
       'before',
+      ...['query', 'severity'].filter((key) =>
+        Object.hasOwn(req.body ?? {}, key),
+      ),
     );
-    return page(db, { category, actor, request, before }, 25);
-  });
+    return page(
+      db,
+      { category, actor, request, before, severity, query },
+      limit,
+    );
+  }
+  app.post(route + '/filter', async (req) => filtered(req, 25));
+  app.post(
+    route + '/export',
+    { config: { rateLimit: { max: 6, timeWindow: 60000 } } },
+    async (req) => {
+      const result = filtered(req, 250);
+      return {
+        truncated: !!result.next,
+        events: result.items.map(
+          ({ time, action, category, severity, outcome }) => ({
+            time,
+            category,
+            severity,
+            action,
+            outcome,
+          }),
+        ),
+      };
+    },
+  );
 }

@@ -65,6 +65,7 @@ function Summary({ data }: { data: HealthStatus }) {
   );
 }
 
+import { Readiness } from './Readiness.tsx';
 export function Health({
   session,
   configure,
@@ -122,6 +123,11 @@ export function Health({
       {data && !error && (
         <>
           <Summary data={data} />
+          <Readiness
+            session={session}
+            key={data.revision}
+            configure={configure}
+          />
           <h2>Music services</h2>
           <p>
             Catalog times show the last fresh library read since startup.

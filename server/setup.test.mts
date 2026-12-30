@@ -483,3 +483,25 @@ test('unchanged Lidarr saves retain the connection revision used for pending and
   });
   assert.notEqual(checked(), revision);
 });
+
+test('multiple shares require exact fresh consent and current music library IDs', async (t) => {
+  const { admin, selection, restart, status } = await fixture(t);
+  const input = await selection('Plex', '1,2');
+  for (const data of [
+    input,
+    { ...input, share: '1' },
+    { ...input, library: '1,1', share: '1,1' },
+    { ...input, library: '2,3', share: '2,3' },
+  ])
+    assert.equal((await admin.call('setup/save', data)).statusCode, 400);
+  await admin.ok('setup/save', { ...input, share: '1,2' });
+  await restart();
+  const saved = (await status()).services.find((s) => s.name === 'Plex')!;
+  assert.equal(saved.verified?.selection.library, '1,2');
+  assert.equal(saved.verified?.summary, 'Music · Jazz');
+  const nav = await selection('Navidrome', '1,2');
+  assert.equal(
+    (await admin.call('setup/save', { ...nav, share: '1,2' })).statusCode,
+    400,
+  );
+});

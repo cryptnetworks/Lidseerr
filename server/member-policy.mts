@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { User } from '../shared/contracts.mts';
+import type { Role, User } from '../shared/contracts.mts';
+import { can, type Permission } from '../shared/access.mts';
+import { overrides } from './access.mts';
 import { ApiError, deny } from './auth.mts';
 
 export function createMemberPolicyTables(db: DatabaseSync) {
@@ -49,32 +51,40 @@ export function parseLimit(value: string) {
 
 // Invalidate work immediately so a later re-enable or grant cannot revive it.
 // Clearing a live or expired lease also prevents any subsequent dispatch step.
-function suspendApprovals(
+export function suspendApprovals(
   db: DatabaseSync,
   actor: User,
   id: number,
-  disabled: boolean,
-  lostStaff: boolean,
-  lostAutomatic: boolean,
+  loss: {
+    owner?: boolean;
+    review?: boolean;
+    advanced?: boolean;
+    automatic?: boolean;
+    keepAutoType?: string;
+  },
 ) {
-  if (!disabled && !lostStaff && !lostAutomatic) return;
+  if (!loss.owner && !loss.review && !loss.advanced && !loss.automatic) return;
   const affected = db
     .prepare(
       `
     UPDATE requests SET processing='review'
     WHERE decision='approved' AND processing='queued' AND (
-      (owner=@id AND @disabled) OR id IN (
-        SELECT requestId FROM request_context WHERE approvedBy=@id AND (
-          @disabled OR (automatic=0 AND @lostStaff) OR (automatic=1 AND @lostAutomatic)
+      (owner=@id AND @owner) OR id IN (
+        SELECT c.requestId FROM request_context c LEFT JOIN request_options o ON o.requestId=c.requestId
+        WHERE c.approvedBy=@id AND (
+          (c.automatic=0 AND (@review OR (@advanced AND (o.presetId IS NOT NULL OR o.requireEdition=1 OR o.delay>0))))
+          OR (c.automatic=1 AND @automatic AND (@keep IS NULL OR c.type<>@keep COLLATE NOCASE))
         )
       )
     ) RETURNING id`,
     )
     .all({
       id,
-      disabled: Number(disabled),
-      lostStaff: Number(lostStaff),
-      lostAutomatic: Number(lostAutomatic),
+      owner: Number(!!loss.owner),
+      review: Number(!!loss.review),
+      advanced: Number(!!loss.advanced),
+      automatic: Number(!!loss.automatic),
+      keep: loss.keepAutoType ?? null,
     });
   if (!affected.length) return;
   const stop = db.prepare(`
@@ -95,6 +105,28 @@ function suspendApprovals(
     history.run(row.id, now);
     event.run('request:' + row.id, now, actor.username);
   }
+}
+
+// Compare effective grants, including any personal overrides the role
+// change trigger just cleared. A promotion alone never cancels work.
+type Principal = Pick<User, 'id' | 'role' | 'grants' | 'denials'>;
+export function revokeLostAccess(
+  db: DatabaseSync,
+  actor: User,
+  before: Principal,
+  after: Principal | undefined,
+  lostAutomatic = false,
+) {
+  const lost = (permission: Permission) =>
+    !after || (can(before, permission) && !can(after, permission));
+  if (lost('accounts') || (before.role === 'admin' && after?.role !== 'admin'))
+    db.prepare('DELETE FROM invitations WHERE issuer=?').run(before.id);
+  suspendApprovals(db, actor, before.id, {
+    owner: lost('request'),
+    review: lost('review'),
+    advanced: lost('advanced'),
+    automatic: !after || lostAutomatic,
+  });
 }
 
 // Called inside the same immediate transaction as recent-admin authorization.
@@ -124,6 +156,11 @@ export function editMember(
   )
     deny();
   if (mode === 'auto' && !old.enabled) deny();
+  if (mode === 'access' && (!enabled || !old.enabled) && role !== old.role)
+    throw new ApiError(
+      400,
+      'Enable the account separately before changing permissions.',
+    );
   if (mode !== 'access' && !['0', '1'].includes(input.automatic))
     throw new ApiError(400, 'Invalid grant.');
   const automatic =
@@ -171,14 +208,14 @@ export function editMember(
       outcome,
     );
   }
+  const previous = { id, role: old.role as Role };
+  const before = { ...previous, ...overrides(db, previous) };
   if (accessChanged) {
     db.prepare('UPDATE users SET role=?,enabled=? WHERE id=?').run(
       role,
       enabled,
       id,
     );
-    if (!enabled || role !== 'admin')
-      db.prepare('DELETE FROM invitations WHERE issuer=?').run(id);
     audit(String(id), enabled ? 'grant-' + role : 'disable');
   }
   if (grantChanged) {
@@ -199,12 +236,12 @@ export function editMember(
   if (quotaChanged)
     audit('user:' + id, 'member-quota', String(limit ?? 'unlimited'));
   db.prepare('DELETE FROM sessions WHERE userId=?').run(id);
-  suspendApprovals(
+  const next = { id, role: role as Role };
+  revokeLostAccess(
     db,
     actor,
-    id,
-    !enabled,
-    old.role !== 'listener' && role === 'listener',
+    before,
+    enabled ? { ...next, ...overrides(db, next) } : undefined,
     grantChanged && !automatic,
   );
 }

@@ -24,11 +24,13 @@ Trusted listener uses the listener role with an automatic approval grant. You ca
 
 To suspend access, select **Disabled** under **Account access** and confirm the change. Disabling preserves the role and request limit and removes automatic approval. Re-enable and save the account before editing any other permissions. Grant automatic approval again only if appropriate. Disabling or demoting an administrator also revokes their pending invitations and deactivates their Web Push subscription.
 
+See [permission overrides, transfers and bulk actions](administration.md#people-and-permissions) before applying a role default. For optional invitations by email and verified non-administrator recovery, follow [account email](member-mail.md).
+
 ## Request permissions
 
 In **My Requests → Request policy**, a recently signed-in administrator can set the default rolling seven-day allowance and manage automatic approval for enabled accounts, including their own. Changing your own grant signs you out. Use **People** to set an individual allowance for another member.
 
-The [notification inbox](notifications.md) shows updates for your requests and current follows. Staff can see sanitized [Import Assistance](import-assistance.md) diagnostics. Only administrators can scan the queue or repeat a read-only request or import check. Changing service credentials, saving settings, testing a notification channel or managing a Web Push subscription requires an administrator sign-in within the last five minutes. Confirmed channel tests send real notifications to the saved destination.
+The [notification inbox](notifications.md) shows updates for your requests and current follows. Staff can see sanitized [Import Assistance](import-assistance.md) diagnostics. Only administrators can scan the queue or repeat a read-only request or import check. Changing service credentials, saving settings, testing a notification channel or managing a staff Web Push subscription requires an administrator sign-in within the last five minutes. Confirmed channel tests send real notifications to the saved destination.
 
 ## Session controls
 
@@ -39,7 +41,7 @@ The [notification inbox](notifications.md) shows updates for your requests and c
 
 ## Recover an existing administrator
 
-Recovery requires local control of the service account. The web API has no recovery endpoint. This command changes only the selected enabled administrator's password. It signs out **every account**, cancels **all outstanding invitations** and moves queued or leased submission jobs to review. Recovery disables external notification channels and the operator Discord webhook, deactivates Web Push subscriptions, cancels queued alerts and marks in-flight sends uncertain. It preserves account roles, provider credentials, library settings and local housekeeping. It cannot create an account, promote a listener or reopen bootstrap.
+Recovery requires local control of the service account. Administrator recovery is unavailable through the web API. This command changes only the selected enabled administrator's password. It signs out **every account**, cancels **all outstanding invitations** and moves queued or leased submission jobs to review. Recovery disables external notification channels and the operator Discord webhook, deactivates Web Push subscriptions, cancels queued alerts and marks in-flight sends uncertain. It preserves account roles, provider credentials, library settings and local housekeeping. It cannot create an account, promote a listener or reopen bootstrap.
 
 1. Stop Lidseerr and any automatic restarts. Take an encrypted [backup](storage.md#backup-and-restore) of the entire stopped data directory including `managed-credentials/`. Retain operator-provided credential files separately. Confirm the database belongs to the service account and grants no group or other access.
 2. From the checkout root, run the following command in a trusted interactive terminal as the service account. Replace `operator` with the existing administrator username.
@@ -48,7 +50,7 @@ Recovery requires local control of the service account. The web API has no recov
    node server/recover.mts operator
    ```
 
-3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 8 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
+3. Enter the new password twice at the hidden prompts. Piped input and password arguments are rejected. The command requires the current version 10 schema, exclusive access and successful SQLite consistency checks. It does not run database migrations. An invalid account, interrupted prompt or audit failure leaves the transaction uncommitted.
 4. Restart with `LIDARR_SUBMISSION_URL` and `DISCORD_WEBHOOK_FILE` unset, sign in again and check **Activity** for the recovery event. Issue replacement invitations only as needed. Review permissions and reconcile outstanding work with Lidarr and staff destinations before re-enabling submissions or notifications. Administrators must subscribe their browsers again. Read-only progress checks can still verify imports. Recovery never replays a submission or uncertain alert.
 
 The application and recovery process coordinate through SQLite locking on the sibling `lidseerr.sqlite.lock` file. The file may remain after shutdown. The operating system releases its lock when the owner exits. Never delete it to bypass a running process. If recovery fails, check that the service has stopped, the private data directory and build version match, the administrator is enabled and the password entries match. Preserve the original database if a consistency check fails.

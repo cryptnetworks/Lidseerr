@@ -2,7 +2,20 @@
 
 Use [Settings](settings.md) as an administrator. **Users** links to [People](authentication.md#manage-people) and [request limits](requests.md#request-limits-and-approval). **Jobs & Cache** links to service health. **Logs** shows [Activity](audit.md). **Notifications** manages [external channels](notifications.md) and hold timing.
 
+## People and permissions
+
+In **People**, use an invitation when members can set their own password. A recently signed-in administrator can also create a listener directly. Use a unique password, exchange it privately and have the listener change it on first sign-in. The account can sign in immediately.
+
+- **Permissions and role defaults** applies a rule to listeners, moderators or an individual enabled member. An explicit individual setting takes priority over the role rule. Administrators retain full access. Changing a role or disabling a member clears their overrides. Permission changes revoke affected sessions. Check the delivery queue for work that lost authorization.
+- Requesting, review, advanced options, history, recent requests, lists, issue reporting, issue management and blocklists are independent. Delegated account access only permits creating listener invitations. Delegated settings access only permits renaming the app. Neither grants service configuration or credential access.
+- Bulk actions can change up to 50 non-administrator accounts. A stale selection stops the whole change. Transfer pending work only from a disabled member to an enabled recipient with request access and sufficient quota. Completed decisions stay with the original account. Review [transfer charges and advanced approvals](request-parity.md).
+- Each member controls their own display name, avatar, language, time zone and Discover layout. Saved search text and profiles are private application data. Protect database backups accordingly.
+
+The session API exposes personal GET and POST operations at `/api/v1/profile` and `/api/v1/layout`. Administrator routes include GET and POST `/api/v1/permissions` and POST `/api/v1/member/create`, `/api/v1/member/bulk` and `/api/v1/member/transfer`. These administrator writes require a sign-in within five minutes.
+
 ## Check the services
+
+**Setup** and **Service health** separate catalog access, accepting requests, review, submission and import verification. A successful catalog test leaves the operator write switch unchanged.
 
 **Service health** is read-only for moderators. Administrators can also test and configure services. Ordinary and trusted listeners have no access to this screen or its endpoints.
 

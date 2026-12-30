@@ -16,18 +16,27 @@ import {
 import { isIPv4 } from 'node:net';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { dockerName } from '../shared/service-address.mts';
 import type { Source } from '../shared/contracts.mts';
 import {
-  canonicalDockerAddress,
+  canonicalNamedAddress,
   serviceDestination,
   privateDestination,
 } from './remote.mts';
 
 // Server-only fields. url is a nonsecret base URL, allowHttp is the explicit
 // LAN exception, and key is the supplied credential (never return it to UI).
-type Config = { url: string; allowHttp: boolean; key: string };
-type Row = { url: string; allowHttp: number; credential: string };
+type Config = {
+  url: string;
+  allowHttp: boolean;
+  publicHost?: string;
+  key: string;
+};
+type Row = {
+  url: string;
+  allowHttp: number;
+  publicHost: string;
+  credential: string;
+};
 type File = { path: string; info: BigIntStats };
 type Stored = { directory: File; file: File };
 const sources: Source[] = ['Lidarr', 'Plex', 'Jellyfin', 'Navidrome'];
@@ -54,6 +63,7 @@ export function validateConnection(
   key: string,
   allowHttp: boolean,
   source?: Source,
+  publicHost = '',
 ): string {
   try {
     check(
@@ -65,14 +75,16 @@ export function validateConnection(
     check(
       typeof url === 'string' &&
         typeof allowHttp === 'boolean' &&
+        typeof publicHost === 'string' &&
         url.length <= 2048,
     );
-    let base = source ? canonicalDockerAddress(source, url) : undefined;
+    let base = source ? canonicalNamedAddress(source, url) : undefined;
     if (base && source) {
       // URL.href drops explicit HTTP :80 and HTTPS :443. An absent port
       // would select the service default on the next startup.
-      serviceDestination(source, base, key, allowHttp);
+      serviceDestination(source, base, key, allowHttp, publicHost);
     } else {
+      check(!publicHost);
       const match =
         /^https?:\/\/(\d{1,3}(?:\.\d{1,3}){3})(?::[1-9]\d{0,4})?(?:\/[A-Za-z0-9_-]+)*\/?$/.exec(
           url,
@@ -80,14 +92,16 @@ export function validateConnection(
       check(match && isIPv4(match[1]) && match[1] !== '127.0.0.1');
       base = privateDestination(url.replace(/\/?$/, '/'), key, allowHttp).href;
     }
-    check(base.length <= 2048 && !url.includes(key) && !base.includes(key));
+    check(
+      base.length <= 2048 &&
+        !url.toLowerCase().includes(key.toLowerCase()) &&
+        !base.toLowerCase().includes(key.toLowerCase()),
+    );
     return base;
   } catch {
     throw Error(
       source
-        ? 'Use a private IPv4 address or the Docker name ' +
-            dockerName(source) +
-            ' and a separate API key. HTTP requires explicit approval.'
+        ? 'Use a private IP or valid hostname and a separate service key. Public access requires approval for the exact HTTPS domain.'
         : 'Enter a private IPv4 server URL and a separate API key. HTTP requires explicit approval.',
     );
   }
@@ -126,7 +140,16 @@ function location(folder: File, source: Source, row: Row) {
     typeof row.url === 'string' && (row.allowHttp === 0 || row.allowHttp === 1),
   );
   const hash = createHash('sha256')
-    .update(JSON.stringify([source, row.url, row.allowHttp, row.credential]))
+    // Preserve v8 file names when there is no public approval.
+    .update(
+      JSON.stringify([
+        source,
+        row.url,
+        row.allowHttp,
+        row.credential,
+        ...(row.publicHost ? [row.publicHost] : []),
+      ]),
+    )
     .digest('hex');
   return join(folder.path, source + '-' + hash + '.key');
 }
@@ -135,7 +158,7 @@ function readRow(db: DatabaseSync, source: Source) {
   check(sources.includes(source));
   return db
     .prepare(
-      'SELECT url,allowHttp,credential FROM managed_connections WHERE source=?',
+      'SELECT url,allowHttp,publicHost,credential FROM managed_connections WHERE source=?',
     )
     .get(source) as Row | undefined;
 }
@@ -182,9 +205,23 @@ function read(folder: File, source: Source, row: Row) {
   );
   const key = data.toString('latin1');
   const allowHttp = row.allowHttp === 1;
-  const url = validateConnection(row.url, key, allowHttp, source);
+  const url = validateConnection(
+    row.url,
+    key,
+    allowHttp,
+    source,
+    row.publicHost,
+  );
   check(row.url === url);
-  return { config: { url, allowHttp, key }, stored };
+  return {
+    config: {
+      url,
+      allowHttp,
+      key,
+      ...(row.publicHost && { publicHost: row.publicHost }),
+    },
+    stored,
+  };
 }
 
 /** dir is the absolute service-owned data directory. Only an absent source
@@ -403,8 +440,14 @@ export function saveManaged(
   let staged: Stored | undefined;
   try {
     check(db.isTransaction);
-    const { key, allowHttp } = config;
-    const url = validateConnection(config.url, key, allowHttp, source);
+    const { key, allowHttp, publicHost = '' } = config;
+    const url = validateConnection(
+      config.url,
+      key,
+      allowHttp,
+      source,
+      publicHost,
+    );
     const previous = readRow(db, source);
     const folder = directory(dir, !previous);
     const prior = previous ? read(folder, source, previous).stored : undefined;
@@ -412,16 +455,18 @@ export function saveManaged(
     const path = location(folder, source, {
       url,
       allowHttp: Number(allowHttp),
+      publicHost,
       credential,
     });
     staged = writeFile(folder, path, Buffer.from(key));
     check(
       db
         .prepare(
-          'INSERT INTO managed_connections(source,url,allowHttp,credential) VALUES(?,?,?,?) ' +
-            'ON CONFLICT(source) DO UPDATE SET url=excluded.url,allowHttp=excluded.allowHttp,credential=excluded.credential',
+          'INSERT INTO managed_connections(source,url,allowHttp,credential,publicHost) VALUES(?,?,?,?,?) ' +
+            'ON CONFLICT(source) DO UPDATE SET url=excluded.url,allowHttp=excluded.allowHttp,credential=excluded.credential,publicHost=excluded.publicHost',
         )
-        .run(source, url, Number(allowHttp), credential).changes === 1,
+        .run(source, url, Number(allowHttp), credential, publicHost).changes ===
+        1,
     );
     return cleanup(staged, prior);
   } catch {

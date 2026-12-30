@@ -6,9 +6,15 @@ Browse shared music from Lidarr, Plex, Jellyfin and Navidrome. Search Lidarr bey
 
 When an import stalls, [Import Assistance](docs/import-assistance.md) compares the monitored and detected editions, including standard and deluxe releases. Administrators can review missing tracks, correct the match in Lidarr and recheck the import. Members get [notifications](docs/notifications.md) without seeing private queue diagnostics.
 
+See the [Seerr feature comparison and delivery plan](docs/seerr-parity.md) for music workflows and acceptance tests.
+
+**Start a request** from Discover or My Requests. Find an album in Lidarr or explicitly search MusicBrainz when enabled. Check the artist, edition and files. Request one album or review selected albums together. Follow existing requests without another charge.
+
+See the [workflow and permissions](docs/request-parity.md), [library scans and player links](docs/media-libraries.md), [watchlists and issues](docs/lists.md), [personal alerts and recovery](docs/member-mail.md) and [milestone evidence and limitations](docs/parity-delivery.md). Upgrading to v0.2.0 requires a [complete backup before schema 10](docs/storage.md).
+
 ## Install with Docker Compose
 
-For Linux amd64 or arm64, start with the [v0.1.2 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.1.2), [verify the image](docs/release-verification.md) and follow the [installation guide](docs/installation.md). If the release or evidence is missing, wait for a verified release. From the directory containing the tagged [compose.yaml](compose.yaml), run these commands for a **new** installation.
+For Linux amd64 or arm64, start with the [v0.2.0 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.2.0), [verify the image](docs/release-verification.md) and follow the [installation guide](docs/installation.md). If the release or evidence is missing, wait for a verified release. From the directory containing the tagged [compose.yaml](compose.yaml), run these commands for a **new** installation.
 
 ```sh
 docker compose pull lidseerr
@@ -59,7 +65,7 @@ Use only libraries intended for **every signed-in user**. Media connections do n
 
 | Variable | Purpose |
 | --- | --- |
-| LIDSEERR_IMAGE | Compose image override. Defaults to `ghcr.io/cryptnetworks/lidseerr:v0.1.2`. Pin the verified digest for repeatable deployments. |
+| LIDSEERR_IMAGE | Compose image override. Defaults to `ghcr.io/cryptnetworks/lidseerr:v0.2.0`. Pin the verified digest for repeatable deployments. |
 | LIDSEERR_DATA | Local persistent directory, default `~/.lidseerr` from source. Compose mounts its private volume at `/data`. |
 | LIDSEERR_BIND | Defaults to `127.0.0.1` from source. Compose uses `0.0.0.0` inside its private bridge only after terminal setup. |
 | PORT | Application port, default 5056. |

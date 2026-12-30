@@ -1,3 +1,4 @@
+import { queuePersonal } from './member-schema.mts';
 import { queueChannels } from './channels.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -108,6 +109,17 @@ function publish(
     SELECT id,? FROM users WHERE enabled=1 AND id IN (
       SELECT owner FROM requests WHERE id=? UNION SELECT userId FROM followers WHERE requestId=?)`,
   ).run(notice.id, id, id);
+  for (const entry of db
+    .prepare('SELECT id,userId FROM notification_inbox WHERE eventId=?')
+    .all(notice.id))
+    queuePersonal(
+      db,
+      Number(entry.userId),
+      event,
+      Number(entry.id),
+      Number(notice.id),
+      now,
+    );
   queueChannels(db, Number(notice.id), event, now);
   if (settings.webhook && (event === 'hold' || event === 'recovered')) {
     // A recovery message belongs only to an alert actually sent to staff.
@@ -336,6 +348,19 @@ export function registerNotifications(
     };
   }
   app.get(route, async (req) => inbox(db, authorize(req).id));
+  app.post(route + '/open', async (req) => {
+    const actor = authorize(req);
+    const { id } = body(req, 'id');
+    if (!/^[1-9]\d*$/.test(id))
+      throw new ApiError(400, 'Choose a notification.');
+    const entry = db
+      .prepare(
+        `SELECT n.requestId FROM notification_inbox i JOIN notification_events n ON n.id=i.eventId JOIN requests r ON r.id=n.requestId WHERE i.id=? AND i.userId=? AND (r.owner=? OR EXISTS (SELECT 1 FROM followers WHERE requestId=r.id AND userId=?))`,
+      )
+      .get(id, actor.id, actor.id, actor.id);
+    if (!entry) throw new ApiError(404, 'Request no longer available.');
+    return entry;
+  });
   app.post(route + '/read', async (req) =>
     transaction(db, () => {
       const actor = authorize(req);

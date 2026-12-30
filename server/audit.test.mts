@@ -18,6 +18,7 @@ type Entry = {
   entity: string;
   action: string;
   outcome: string;
+  severity: string;
 };
 
 async function fixture(t: TestContext, jobs = false) {
@@ -68,11 +69,13 @@ async function fixture(t: TestContext, jobs = false) {
     payload?: Record<string, string>,
     code = 200,
     csrf = true,
+    exportOnly = false,
   ) {
     const raw = 'login-' + id;
     const result = await app.inject({
       method: payload ? 'POST' : 'GET',
-      url: '/api/v1/events' + (payload ? '/filter' : ''),
+      url:
+        '/api/v1/events' + (exportOnly ? '/export' : payload ? '/filter' : ''),
       headers: {
         cookie: 'lidseerr-dev=' + raw,
         'x-csrf-token': csrf ? digest('csrf:' + raw) : 'bad',
@@ -83,7 +86,7 @@ async function fixture(t: TestContext, jobs = false) {
     return result.json();
   }
   const filter = (
-    fields: Partial<typeof all> = {},
+    fields: Partial<typeof all> & { query?: string; severity?: string } = {},
   ): Promise<{ items: Entry[]; next: string }> =>
     call(3, { ...all, ...fields });
   return { db, call, filter, add, now, ready };
@@ -105,10 +108,76 @@ test('both Activity routes enforce administrator sessions and strict filters', a
     { before: '1.5' },
     { before: '9999999999999999' },
     { secret: 'extra' },
+    { query: 'x'.repeat(65) },
+    { query: 'search\nagain' },
+    { severity: 'urgent' },
   ];
   for (const bad of invalid) await call(3, { ...all, ...bad }, 400);
   db.exec('UPDATE users SET enabled=0 WHERE id=3');
   await call(3, all, 401);
+});
+
+test('activity search and severity use projected codes and expose only sanitized preset and request IDs', async (t) => {
+  const { add, filter } = await fixture(t);
+  add('Operator', 'preset:9', 'request-preset');
+  add('Operator', 'preset:VENDOR_TOKEN', 'request-preset');
+  add('Operator', 'request:41', 'request-options');
+  add('@worker', 'secret-id', 'scan-Jellyfin', 'failed');
+  add('Operator', 'secret-id', 'configure-Plex', 'busy');
+  add('Operator', 'secret-id', 'unknown-action', 'failed');
+  add('Operator', 'private-token', 'rotate-Plex', 'private-token');
+  const presets = await filter({
+    query: 'REQUEST PRESET',
+    category: 'configuration',
+  });
+  assert.deepEqual(
+    presets.items.map((row) => row.entity),
+    ['Preset', 'Preset #9'],
+  );
+  assert.deepEqual(
+    (await filter({ category: 'requests', request: '41' })).items.map(
+      (row) => row.entity,
+    ),
+    ['Request #41'],
+  );
+  const errors = await filter({ severity: 'error', query: 'failed' });
+  assert.deepEqual(
+    errors.items.map((row) => [row.category, row.action, row.severity]),
+    [['operations', 'scan-Jellyfin', 'error']],
+  );
+  assert.deepEqual(
+    (await filter({ severity: 'warning' })).items.map((row) => row.outcome),
+    ['busy'],
+  );
+  for (const query of ['secret', 'private', 'token', 'unknown-action'])
+    assert.equal((await filter({ query })).items.length, 0);
+});
+
+test('administrator diagnostics are bounded and omit identity, references, filter values and unknown fields', async (t) => {
+  const { add, call } = await fixture(t);
+  for (let i = 0; i < 251; i++)
+    add('Operator', 'request:41', 'request-options');
+  add('Operator', 'credential', 'PRIVATE_ACCESS_TOKEN', 'failed');
+  await call(2, all, 403, true, true);
+  await call(3, all, 403, false, true);
+  const result = await call(3, { ...all, actor: 'Operator' }, 200, true, true);
+  assert.equal(result.truncated, true);
+  assert.equal(result.events.length, 250);
+  assert.deepEqual(Object.keys(result.events[0]).sort(), [
+    'action',
+    'category',
+    'outcome',
+    'severity',
+    'time',
+  ]);
+  assert.equal(result.events[0].action, 'other');
+  assert.equal(result.events[0].outcome, 'redacted');
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /operator|private|token|credential|request:41|#41|actor|entity/i,
+  );
+  const subset = await call(3, { ...all, severity: 'error' }, 200, true, true);
+  assert.deepEqual(subset, { events: [], truncated: false });
 });
 
 test('safe entity projections correlate request-linked checks without exposing hold keys or reasons', async (t) => {

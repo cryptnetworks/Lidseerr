@@ -1,0 +1,235 @@
+.request-shelf {
+  margin: 20px 0;
+  min-width: 0;
+}
+.request-shelf-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.request-shelf-tools button:first-child {
+  padding-left: 0;
+  background: none;
+  border-color: transparent;
+  font-size: 17px;
+  margin-right: auto;
+}
+.request-recents {
+  display: grid;
+  grid-auto-columns: minmax(205px, 1fr);
+  grid-auto-flow: column;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 10px 3px;
+}
+.request-recents button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 4px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+.request-recents strong,
+.request-recents span {
+  width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.request-recents span,
+.request-picker p,
+.request-picks small {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.request-recents small {
+  color: #c7d2fe;
+  margin-top: 6px;
+}
+.request-picker {
+  margin: 18px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  background: #1f2937;
+}
+.request-picker summary {
+  color: #c7d2fe;
+  font-weight: 600;
+  cursor: pointer;
+}
+.request-picker p {
+  margin: 8px 0;
+}
+.request-picks {
+  margin: 10px 0;
+  list-style: none;
+  padding: 0;
+  max-height: min(45vh, 500px);
+  overflow-y: auto;
+}
+.request-picks label,
+.request-picks li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+  padding: 8px;
+}
+.request-picks input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: none;
+}
+.request-picks svg {
+  width: 20px;
+  flex: none;
+  color: #6ee7b7;
+}
+.request-picks small {
+  display: block;
+}
+.request-picks small.request-paused {
+  color: #fcd34d;
+}
+.request-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  margin: 18px 0;
+  max-width: none;
+}
+.request-filters label {
+  flex: 1 1 118px;
+  min-width: 0;
+}
+.request-filters label:first-child {
+  flex: 2 1 230px;
+}
+.request-filters select,
+.request-filters input {
+  height: 42px;
+  font-size: 14px;
+  max-width: 100%;
+}
+.request-filters button {
+  min-height: 42px;
+}
+.request-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  min-height: 44px;
+}
+.request-select input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: none;
+}
+.request-entry-card > .request-select + article {
+  margin-top: 0;
+}
+.request-batch {
+  background: #111827;
+  padding: 16px;
+  border-radius: 10px;
+}
+.request-card a,
+.album-action a {
+  color: #c7d2fe;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.request-card .request-when + .request-when {
+  padding: 0;
+  margin-top: 4px;
+  border: none;
+}
+.request-window-form,
+.request-approval,
+.request-delegate form {
+  max-width: none;
+  margin: 16px 0;
+}
+.request-window-form > div {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.request-window-form label {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+.request-approval .request-picks small {
+  margin-left: auto;
+}
+.request-approval .request-picks {
+  margin: 0;
+}
+.request-delegate {
+  flex-basis: 100%;
+}
+.request-delegate p {
+  font-size: 14px;
+}
+.request-page .tabs {
+  flex-wrap: wrap;
+}
+@media (max-width: 540px) {
+  .request-page .tabs button {
+    flex: 1 1 100px;
+    min-height: 44px;
+  }
+  .request-filters label {
+    flex: 1 1 120px;
+  }
+  .request-filters button {
+    flex: 1 1 110px;
+  }
+}
+.request-preset {
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 12px 0;
+}
+.request-preset p {
+  margin-right: auto;
+}
+.request-presets {
+  margin: 16px 0;
+}
+.request-presets select,
+.request-decision select {
+  max-width: 100%;
+}
+.request-decision label.request-select {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+.request-transfer progress {
+  width: min(72%, 360px);
+  accent-color: #818cf8;
+  margin-inline-end: 12px;
+}
+.request-rule-list {
+  margin: 16px 0;
+  border-block: 1px solid var(--line);
+  padding: 8px 0 16px;
+}
+.request-rule-list .request-preset {
+  justify-content: flex-start;
+}
+.request-rule-list .request-preset label {
+  min-width: 0;
+  max-width: 100%;
+}

@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -20,6 +20,195 @@ function fixture(path = ':memory:') {
   `);
   return db;
 }
+
+async function controls(t: TestContext) {
+  const db = fixture();
+  const host = '127.0.0.1:5056';
+  const now = Date.now();
+  for (const [id, key, created] of [
+    [1, 'owner', now],
+    [1, 'stale', now - 310000],
+    [2, 'listener', now],
+  ] as const)
+    db.prepare('INSERT INTO sessions VALUES(?,?,?,?)').run(
+      digest(key),
+      id,
+      created,
+      now,
+    );
+  const app = await application(db, 'http://' + host);
+  t.after(async () => {
+    await app.close();
+    db.close();
+  });
+  async function call(
+    path: string,
+    payload?: Record<string, string>,
+    status = 200,
+    key = 'owner',
+    csrf = true,
+  ) {
+    const response = await app.inject({
+      method: payload ? 'POST' : 'GET',
+      url: '/api/v1/' + path,
+      payload,
+      headers: {
+        host,
+        origin: 'http://' + host,
+        cookie: 'lidseerr-dev=' + key,
+        'x-csrf-token': csrf ? digest('csrf:' + key) : 'wrong',
+      },
+    });
+    assert.equal(response.statusCode, status, response.body);
+    return response.json();
+  }
+  return { db, call };
+}
+
+test('maintenance controls enforce recent admin access, revisions and safe cancellation of only manual queued housekeeping', async (t) => {
+  const { call, db } = await controls(t);
+  await call('jobs/status', undefined, 403, 'listener');
+  const first = await call('jobs/status');
+  assert.equal(first.state, 'idle');
+  assert.ok(first.last && first.next > first.last);
+  assert.equal(first.minutes, 60);
+  const body = {
+    action: 'schedule',
+    revision: String(first.revision),
+    minutes: '15',
+  };
+  await call('jobs/control', body, 403, 'listener');
+  await call('jobs/control', body, 403, 'stale');
+  await call('jobs/control', body, 403, 'owner', false);
+  await call('jobs/control', { ...body, minutes: '1' }, 400);
+  await call('jobs/control', { ...body, action: 'submit' }, 400);
+  const shorter = await call('jobs/control', body);
+  assert.equal(shorter.minutes, 15);
+  assert.ok(shorter.next <= Date.now() + 15 * 60000);
+  await call('jobs/control', body, 409);
+  const run = { ...body, action: 'run', revision: String(shorter.revision) };
+  const queued = await call('jobs/control', run);
+  assert.equal(queued.state, 'queued');
+  assert.equal(queued.canCancel, true);
+  await call('jobs/control', run, 409);
+  enqueue(db, 'submit', 1, 1, Date.now() + 86400000);
+  const canceled = await call('jobs/control', {
+    ...body,
+    action: 'cancel',
+    revision: String(queued.revision),
+  });
+  assert.equal(canceled.canCancel, false);
+  assert.equal(canceled.state, 'idle');
+  assert.equal(
+    db.prepare("SELECT state FROM jobs WHERE kind='submit'").get()?.state,
+    'queued',
+  );
+  const rerun = await call('jobs/control', {
+    ...run,
+    revision: String(canceled.revision),
+  });
+  assert.ok(claim(db, 'maintenance'));
+  await call(
+    'jobs/control',
+    { ...body, action: 'cancel', revision: String(rerun.revision) },
+    409,
+  );
+  const locked = await call('jobs/status');
+  assert.equal(locked.canCancel, false);
+  assert.equal(locked.state, 'running');
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT action FROM events WHERE action LIKE 'maintenance-%' ORDER BY rowid",
+      )
+      .all()
+      .map((row) => row.action),
+    [
+      'maintenance-schedule',
+      'maintenance-run',
+      'maintenance-cancel',
+      'maintenance-run',
+    ],
+  );
+});
+
+test('About is local and only a recent administrator can check the fixed public release endpoint with explicit confirmation', async (t) => {
+  const calls: string[] = [];
+  let options: RequestInit | undefined;
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push(String(url));
+    options = init;
+    return Response.json({
+      tag_name: 'v99999.10.7',
+      draft: false,
+      prerelease: false,
+      html_url: 'https://untrusted.invalid/PRIVATE_TOKEN',
+    });
+  });
+  const { call } = await controls(t);
+  await call('installation', undefined, 403, 'listener');
+  const about = await call('installation');
+  assert.equal(about.users, 2);
+  assert.equal(about.requests, 1);
+  assert.equal(about.pending, 0);
+  assert.equal(about.completed, 0);
+  assert.equal(about.ready, true);
+  assert.doesNotMatch(JSON.stringify(about), /PRIVATE|operator|listener/i);
+  const confirmation = { confirm: 'api.github.com' };
+  await call('installation/check', confirmation, 403, 'stale');
+  await call('installation/check', { confirm: 'other.invalid' }, 400);
+  assert.equal(calls.length, 0);
+  const result = await call('installation/check', confirmation);
+  assert.deepEqual(result.update, { tag: 'v99999.10.7', newer: true });
+  assert.doesNotMatch(JSON.stringify(result), /private|untrusted/i);
+  assert.deepEqual(calls, [
+    'https://api.github.com/repos/cryptnetworks/Lidseerr/releases/latest',
+  ]);
+  assert.equal(options?.redirect, 'error');
+  assert.equal(options?.credentials, 'omit');
+  assert.deepEqual(Object.keys(options?.headers ?? {}).sort(), [
+    'Accept',
+    'User-Agent',
+  ]);
+});
+
+test('release checks reject oversized, prerelease and unsafe tags without recording remote details', async (t) => {
+  const responses = [
+    Response.json({
+      tag_name: 'v99.9.0',
+      draft: false,
+      prerelease: false,
+      body: 'x'.repeat(262144),
+    }),
+    Response.json({ tag_name: 'v99.9.0', draft: false, prerelease: true }),
+    Response.json({
+      tag_name: 'v99.9.0?token=PRIVATE',
+      draft: false,
+      prerelease: false,
+    }),
+  ];
+  t.mock.method(globalThis, 'fetch', async () => responses.shift());
+  const { call, db } = await controls(t);
+  for (let i = 0; i < 3; i++)
+    assert.doesNotMatch(
+      JSON.stringify(
+        await call('installation/check', { confirm: 'api.github.com' }, 502),
+      ),
+      /PRIVATE|token|99\.9/i,
+    );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) AS n FROM events WHERE action='release-check' AND outcome='failed'",
+      )
+      .get()?.n,
+    3,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(db.prepare('SELECT * FROM events').all()),
+    /PRIVATE|token|99\.9/i,
+  );
+});
 
 test('operation keys survive a restart and separate decisions from delivery retries', async (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'lidseerr-jobs-'));

@@ -126,7 +126,7 @@ function fixture() {
   return { state, read, write, transitions };
 }
 
-export async function beta(listen = false) {
+export async function beta(listen = false, playback = false) {
   const directory = mkdtempSync(join(tmpdir(), 'lidseerr-beta-'));
   const { state, read, write, transitions } = fixture();
   let db: DatabaseSync;
@@ -134,11 +134,41 @@ export async function beta(listen = false) {
   async function start() {
     db = new DatabaseSync(join(directory, 'beta.sqlite'));
     migrate(db, true);
-    app = await application(db, origin, {
-      base: origin + '/fixture/',
-      read,
-      write,
-    });
+    app = await application(
+      db,
+      origin,
+      {
+        base: origin + '/fixture/',
+        read,
+        write,
+      },
+      '',
+      playback
+        ? (['Plex', 'Jellyfin', 'Navidrome'] as const).map((name) => ({
+            name,
+            browse: async (query: string) =>
+              query
+                ? []
+                : [
+                    {
+                      title: 'Recently Added',
+                      items: [
+                        {
+                          kind: 'album' as const,
+                          id: 'sample',
+                          title: 'Winter Sky',
+                          artist: 'Soft Focus',
+                          year: 2020,
+                        },
+                      ],
+                    },
+                  ],
+            image: async () => {
+              throw Error('No artwork for this fixture.');
+            },
+          }))
+        : [],
+    );
     app.get(
       '/fixture/',
       async () =>
@@ -147,7 +177,7 @@ export async function beta(listen = false) {
     app.addHook('onRequest', async (req, reply) => {
       if (
         req.method === 'POST' &&
-        /^\/api\/v1\/(metadata\/(save|test)|channels|push|setup\/connection)/.test(
+        /^\/api\/v1\/(metadata\/(save|test)|channels|push|member-mail|setup\/connection|operations\/update)/.test(
           req.routeOptions.url ?? '',
         )
       )

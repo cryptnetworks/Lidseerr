@@ -1,7 +1,7 @@
 import { Resolver } from 'node:dns/promises';
 import https from 'node:https';
-import { BlockList, isIPv4 } from 'node:net';
 import nodemailer from 'nodemailer';
+import { publicIPv4 } from './public-ip.mts';
 import {
   channelFields,
   type ChannelEvent,
@@ -64,7 +64,7 @@ function destination(raw: string, base = false) {
   return url;
 }
 
-function mailbox(address: string) {
+export function mailbox(address: string) {
   const [local, domain, extra] = address.split('@');
   check(address.length <= 254 && domain && extra === undefined);
   check(/^[\w+.-]{1,64}$/.test(local) && !/(^\.|\.\.|\.$)/.test(local));
@@ -273,27 +273,6 @@ export function validateChannel(provider: Provider, settings: Settings): void {
   }
 }
 
-const blocked = new BlockList();
-blocked.addSubnet('0.0.0.0', 8);
-blocked.addSubnet('10.0.0.0', 8);
-blocked.addSubnet('100.64.0.0', 10);
-blocked.addSubnet('127.0.0.0', 8);
-blocked.addAddress('168.63.129.16'); // Azure platform services
-blocked.addSubnet('169.254.0.0', 16);
-blocked.addSubnet('172.16.0.0', 12);
-blocked.addSubnet('192.0.0.0', 24);
-blocked.addSubnet('192.0.2.0', 24);
-blocked.addSubnet('192.88.99.0', 24);
-blocked.addSubnet('192.168.0.0', 16);
-blocked.addSubnet('198.18.0.0', 15);
-blocked.addSubnet('198.51.100.0', 24);
-blocked.addSubnet('203.0.113.0', 24);
-blocked.addSubnet('224.0.0.0', 3);
-
-function publicIPv4(address: string) {
-  return isIPv4(address) && !blocked.check(address);
-}
-
 // Use only validated public IPv4 results. Never give a connector a hostname
 // it can resolve again after the check. Keep the original TLS name and Host.
 async function lookup(host: string, signal: AbortSignal) {
@@ -367,7 +346,7 @@ export function createChannelDNS(options: () => DNSOptions) {
     }
     return address;
   }
-  return { clear, resolve };
+  return { clear, resolve, size: () => cache.size };
 }
 
 async function email(
@@ -406,6 +385,26 @@ async function email(
   } finally {
     transport.close();
   }
+}
+
+// Send one fixed account message through the same DNS and TLS policy as
+// staff alerts. The configured staff recipient is never copied.
+export async function sendAccountMail(
+  settings: Settings,
+  to: string,
+  text: string,
+  dns: ChannelDNS | undefined,
+  valid: () => boolean,
+) {
+  const job = delivery('Email', { ...settings, emailTo: to }, 'test');
+  if (job.kind !== 'mail') throw Error('Invalid mail configuration.');
+  const signal = AbortSignal.timeout(10000);
+  const address = dns
+    ? await dns.resolve(job.settings.smtpHost, signal)
+    : (await lookup(job.settings.smtpHost, signal)).address;
+  signal.throwIfAborted();
+  check(publicIPv4(address) && valid());
+  await email(job.settings, text, signal, address);
 }
 
 export async function sendChannel(

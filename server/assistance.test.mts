@@ -118,15 +118,34 @@ test('unavailable checks preserve previous evidence and audit the failure', asyn
   );
   db.close();
 });
-test('connection rejects unapproved hosts, cleartext LAN and upstream commands', async () => {
+test('connection rejects unsafe hosts, cleartext LAN and unlisted routes', async (t) => {
   for (const url of [
     'http://192.168.1.1/',
-    'https://example.org/',
+    'http://lidarr.home.arpa/',
+    'https://example..org/',
+    'https://10.1/',
+    'https://0x7f000001/',
+    'https://127.0.0.1/../',
+    'https://lidarr.home.arpa/../',
+    'https://%6cidarr.home.arpa/',
     'http://169.254.169.254/',
     'http://user@127.0.0.1/',
   ])
     assert.throws(() => connection(url, 'key'));
-  await assert.rejects(connection(base, 'key')('command'));
+  assert.throws(() =>
+    connection(
+      'https://example.org/',
+      'key',
+      false,
+      undefined,
+      'other.example.org',
+    ),
+  );
+  const fetch = t.mock.method(globalThis, 'fetch', () =>
+    assert.fail('Unexpected upstream read'),
+  );
+  await assert.rejects(connection(base, 'key')('command/execute'));
+  assert.equal(fetch.mock.callCount(), 0);
 });
 test('verified files resolve a stale queue warning even when preview is no longer available', async () => {
   const { db, data, service } = setup();

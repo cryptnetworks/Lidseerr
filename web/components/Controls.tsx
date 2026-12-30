@@ -1,4 +1,5 @@
 // Presentation adapted from Seerr Common. See docs/frontend-reuse.md.
+import { createContext, useContext } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { ExclamationTriangleIcon } from '@heroicons/react/24/outline';
 export function LoadingSpinner({ label }: { label: string }) {
@@ -44,9 +45,14 @@ export function Alert({ children }: { children: ReactNode }) {
   );
 }
 
+export const Translate = createContext((key: string) => key);
+export const FormatDate = createContext((value: Date) =>
+  value.toLocaleString(),
+);
 export function Timestamp({ value }: { value: number }) {
+  const dateText = useContext(FormatDate);
   const date = new Date(value);
-  return <time dateTime={date.toISOString()}>{date.toLocaleString()}</time>;
+  return <time dateTime={date.toISOString()}>{dateText(date)}</time>;
 }
 
 export function ImportStatus({
@@ -59,5 +65,10 @@ export function ImportStatus({
     review: 'Ready for review',
     imported: 'Verified import',
   };
-  return <strong className={'import-status ' + state}>{labels[state]}</strong>;
+  const translate = useContext(Translate);
+  return (
+    <strong className={'import-status ' + state}>
+      {translate(labels[state])}
+    </strong>
+  );
 }

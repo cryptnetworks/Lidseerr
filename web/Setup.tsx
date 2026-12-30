@@ -20,8 +20,14 @@ import type {
   SetupStatus,
   Source,
 } from '../shared/contracts.mts';
-import { dockerName, servicePort } from '../shared/service-address.mts';
+import {
+  dockerName,
+  publicServiceHost,
+  servicePort,
+} from '../shared/service-address.mts';
 import { request } from './api.mts';
+import { maxShares } from '../shared/library-sync.mts';
+import { Readiness } from './Readiness.tsx';
 import {
   address,
   defaults,
@@ -32,13 +38,18 @@ import {
 import { Button, Alert, LoadingSpinner } from './components/Controls.tsx';
 import './setup-connections.css';
 
-type Check = { check: string; revision: number; options: Inspection };
+type Check = {
+  check: string;
+  revision: number;
+  options: Inspection;
+  publicHost?: string;
+};
 const description: Record<Source, string> = {
   Lidarr:
     'Set the root folder and profiles for future album requests. Saving defaults won’t change any monitored music.',
-  Plex: 'Pick a Plex music section. Use a token with access only to the music you intend to share.',
+  Plex: 'Choose Plex music sections. Use a token with access only to the music you intend to share.',
   Jellyfin:
-    'Pick a Jellyfin music folder. The server credential needs permission to list media folders.',
+    'Choose Jellyfin music folders. The server credential needs permission to list media folders.',
   Navidrome:
     'Share all music visible to a dedicated Navidrome account. Use a key from Players & API keys.',
 };
@@ -65,7 +76,12 @@ function ConnectionForm({
   initial: string;
   busy: boolean;
   cancel: () => void;
-  test: (url: string, key: string, allowHttp: boolean) => void;
+  test: (
+    url: string,
+    key: string,
+    allowHttp: boolean,
+    publicHost: string,
+  ) => void;
 }) {
   const { name, configured } = service;
   const id = useId();
@@ -78,8 +94,9 @@ function ConnectionForm({
   const credential = name === 'Plex' ? 'token' : 'API key';
   const { host, port, ssl, base } = server;
   const alias = dockerName(name);
+  const publicHost = ssl ? publicServiceHost(name, host) : undefined;
   const allowedHost =
-    'a private IPv4 address or the Docker service name “' + alias + '”';
+    'a private IPv4 address, hostname or fully qualified domain name';
   function change(fields: Partial<typeof server>) {
     setServer({ ...server, ...fields });
     accept(false);
@@ -115,14 +132,19 @@ function ConnectionForm({
               ', a port from 1 to 65535 and an optional path starting with /.',
           );
         if (!key) return warn('Enter a fresh ' + name + ' ' + credential + '.');
-        if (url.includes(key)) {
+        if (url.toLowerCase().includes(key.toLowerCase())) {
           change(defaults(name));
           return warn('Keep the ' + credential + ' out of the server URL.');
         }
         if (!ssl && !accepted)
           return warn('Confirm the trusted LAN exception or use HTTPS.');
         warn('');
-        test(url, key, !ssl && accepted);
+        test(
+          url,
+          key,
+          !ssl && accepted,
+          publicHost && accepted ? publicHost : '',
+        );
       }}
     >
       <div className="connection-fields">
@@ -143,8 +165,8 @@ function ConnectionForm({
               aria-describedby={id + 'help'}
               placeholder={alias}
               onPaste={(event) => {
-                const text = event.clipboardData.getData('text').trim();
-                if (/[:/]/.test(text)) {
+                const text = event.clipboardData.getData('text');
+                if (/[:/]|\p{Cc}/u.test(text)) {
                   event.preventDefault();
                   paste(text);
                 }
@@ -161,9 +183,9 @@ function ConnectionForm({
             />
           </div>
           <p className="hint" id={id + 'help'}>
-            Use a private IPv4 address or {alias} on a shared Docker network.
-            Paste a URL such as http://{alias}:{servicePort(name, false)} to
-            fill the other fields.
+            Use a private IPv4 address, hostname or full domain name. Paste a
+            URL like https://{alias}.home.arpa:{servicePort(name, true)} to fill
+            the other fields. Public domains require HTTPS and approval.
           </p>
         </div>
         <label htmlFor={id + 'port'}>Port</label>
@@ -206,6 +228,23 @@ function ConnectionForm({
               Allow unencrypted HTTP on my trusted LAN.
               <span>
                 Anyone monitoring this connection could read the {credential}.
+              </span>
+            </span>
+          </label>
+        )}
+        {publicHost && (
+          <label className="confirm-sharing connection-http">
+            <input
+              type="checkbox"
+              checked={accepted}
+              disabled={busy}
+              onChange={(event) => accept(event.target.checked)}
+            />
+            <span>
+              Allow public HTTPS for {publicHost}.
+              <span>
+                Testing and saving will send the {name} {credential} to this
+                domain over the internet. Leave unchecked for private DNS.
               </span>
             </span>
           </label>
@@ -344,7 +383,7 @@ function Service({
   const [notice, notify] = useState('');
   const [disconnecting, askDisconnect] = useState(false);
   const [sharing, allow] = useState(false);
-  // Only the address and opaque check receipt survive a successful test.
+  // Keep the tested address and public approval with the check, never the key.
   const [draft, edit] = useState<string>();
   const editing =
     connection && !connection.locked && (!configured || draft !== undefined);
@@ -361,7 +400,11 @@ function Service({
     notify('');
     askDisconnect(false);
   }
-  async function test(pending: Promise<Check>, address?: string) {
+  async function test(
+    pending: Promise<Check>,
+    address?: string,
+    publicHost?: string,
+  ) {
     working(true);
     reset(address);
     try {
@@ -384,9 +427,17 @@ function Service({
               quality: match(data.quality, settings.quality),
               metadata: match(data.metadata, settings.metadata),
             }
-          : { ...empty, library: match(data.libraries, settings.library) },
+          : {
+              ...empty,
+              library: settings.library
+                ? settings.library
+                    .split(',')
+                    .filter((id) => data.libraries.some((c) => c.id === id))
+                    .join(',')
+                : match(data.libraries, ''),
+            },
       );
-      setCheck(result);
+      setCheck({ ...result, publicHost });
     } catch (e) {
       warn(
         e instanceof Error && !(e instanceof TypeError)
@@ -398,7 +449,8 @@ function Service({
     }
   }
   async function save() {
-    if (!check || busy) return;
+    if (!check || busy || (name !== 'Lidarr' && (!sharing || !values.library)))
+      return;
     working(true);
     warn('');
     try {
@@ -407,6 +459,7 @@ function Service({
         revision: String(check.revision),
         check: check.check,
         ...values,
+        ...(sharing && { share: values.library }),
       });
       reset();
       onSave(result);
@@ -515,16 +568,18 @@ function Service({
             initial={draft ?? connection.url}
             busy={busy}
             cancel={() => reset()}
-            test={(url, key, allowHttp) =>
+            test={(url, key, allowHttp, publicHost) =>
               void test(
                 request<Check>('setup/connection', session, {
                   source: name,
                   url,
                   key,
                   allowHttp: allowHttp ? '1' : '0',
+                  ...(publicHost && { publicHost }),
                   revision: String(revision),
                 }),
                 url,
+                publicHost,
               )
             }
           />
@@ -546,6 +601,9 @@ function Service({
                       ? 'Saved in Lidseerr'
                       : 'Configured by the operator'}
                 {http && <span> · Unencrypted HTTP</span>}
+                {(editing ? check?.publicHost : connection.publicHost) && (
+                  <span> · Public HTTPS approved</span>
+                )}
               </p>
             </div>
             {!connection.locked && !disconnecting && (
@@ -637,13 +695,56 @@ function Service({
             </div>
           ) : (
             <>
-              {field('library', 'Music library', options.libraries)}
+              {options.libraries.length === 1 || name === 'Navidrome' ? (
+                field('library', 'Music library', options.libraries)
+              ) : (
+                <fieldset className="library-selection" disabled={busy}>
+                  <legend>Music libraries</legend>
+                  <p className="hint">
+                    Choose up to {maxShares}. Removing a library clears this
+                    service’s availability scan and player links.
+                  </p>
+                  {options.libraries.map((library) => {
+                    const ids = new Set(
+                      values.library ? values.library.split(',') : [],
+                    );
+                    const checked = ids.has(library.id);
+                    return (
+                      <label key={library.id} className="confirm-sharing">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={!checked && ids.size >= maxShares}
+                          onChange={(e) => {
+                            if (e.target.checked) ids.add(library.id);
+                            else ids.delete(library.id);
+                            allow(false);
+                            setValues({
+                              ...values,
+                              library: [...ids].sort().join(','),
+                            });
+                          }}
+                        />
+                        <span>
+                          {library.name}
+                          {options.libraries.some(
+                            (c) =>
+                              c.name === library.name && c.id !== library.id,
+                          )
+                            ? ' (#' + library.id + ')'
+                            : ''}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </fieldset>
+              )}
               <label className="confirm-sharing">
                 <input
                   type="checkbox"
                   required
                   checked={sharing}
-                  disabled={busy}
+                  disabled={busy || !values.library}
                   onChange={(e) => allow(e.target.checked)}
                 />
                 Share this music with every signed-in Lidseerr user.
@@ -776,6 +877,7 @@ function SetupFlow({ initialSource, session, done, panel }: SetupProps) {
   return (
     <div className="setup">
       <h1>Setup</h1>
+      {state && <Readiness session={session} key={state.revision} />}
       <p>
         Connect your music services. You can skip a service and return here
         later.

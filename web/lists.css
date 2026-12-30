@@ -1,0 +1,299 @@
+.personal-lists {
+  max-width: 1080px;
+}
+.personal-lists .tabs {
+  gap: 8px 16px;
+}
+.personal-lists > p,
+.list-form p,
+.saved-item p,
+.list-block p,
+.issue-thread article > .list-row p,
+.new-releases p {
+  color: var(--dim);
+  line-height: 1.5;
+}
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.list-row > div {
+  min-width: 0;
+  flex: 1 1 130px;
+}
+.list-row > button {
+  padding-inline: 12px;
+}
+.list-filters {
+  align-items: end;
+  margin: 22px 0 18px;
+}
+.list-filters > label {
+  flex: 1 1 136px;
+}
+.list-filters > label:first-child {
+  flex: 2 1 245px;
+}
+.list-filters button {
+  min-height: 40px;
+}
+.list-actions {
+  margin-block: 14px;
+}
+.list-actions p,
+.list-actions .loading {
+  margin-block: 8px;
+}
+.list-actions [aria-pressed='true'],
+.list-actions [aria-expanded='true'],
+.issue-filters button[aria-pressed='true'] {
+  background: #312e81;
+  border-color: #818cf8;
+  color: #e0e7ff;
+}
+.list-form,
+.issue-hold,
+.new-releases {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  margin-block: 14px;
+  border-radius: 10px;
+  background: #1f2937;
+  border: 1px solid #4b5563;
+  font-size: 14px;
+}
+.issue-hold {
+  display: flex;
+  border-color: #92400e;
+}
+.list-form label,
+.list-form p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.list-form textarea {
+  display: block;
+  width: 100%;
+  font: inherit;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid #6b7280;
+  background: #374151;
+  color: #fff;
+  border-radius: 6px;
+  resize: vertical;
+}
+.list-form textarea::placeholder {
+  color: #cbd5e1;
+}
+.list-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #fde68a;
+}
+.list-checkbox input {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+}
+.list-danger {
+  background: #9f1239;
+  border-color: #fb7185;
+}
+.list-danger:hover {
+  background: #be123c;
+}
+.saved-shelf {
+  margin: 28px 0;
+}
+.saved-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(255px, 100%), 1fr));
+  margin-block: 12px;
+}
+.saved-item,
+.list-block,
+.issue-post {
+  margin: 0;
+  padding: 16px;
+  font-size: 14px;
+}
+.saved-item {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  justify-content: space-between;
+}
+.list-symbol {
+  width: 46px;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: linear-gradient(145deg, #7c3aed, #312e81);
+}
+.list-symbol.artist {
+  border-radius: 50%;
+  background: linear-gradient(145deg, #0f766e, #164e63);
+}
+.list-symbol svg {
+  width: 24px;
+  height: 24px;
+}
+.saved-item .list-row:last-child button {
+  flex: 1 1 auto;
+}
+.saved-item strong,
+.list-block strong,
+.new-releases strong {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.new-releases {
+  border-color: #6366f1;
+}
+.new-releases h3,
+.issue-post strong {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.new-releases h3 {
+  font-size: 16px;
+  color: #c7d2fe;
+}
+.new-releases .list-row + .list-row {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.list-block {
+  margin-block: 12px;
+}
+.list-block p + p {
+  font-size: 13px;
+  margin-top: 6px;
+}
+.list-block h2,
+.issue-thread h2 {
+  font-size: 18px;
+  margin: 4px 0;
+}
+.issue-filters {
+  gap: 8px;
+}
+.issue-filters button {
+  padding-inline: 10px;
+}
+.issue-list {
+  display: grid;
+  margin: 16px 0;
+  border-radius: 10px;
+  background: #1f2937;
+  border: 1px solid var(--line);
+}
+.issue-list button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 85px minmax(0, 1fr) auto 20px;
+  gap: 16px;
+  text-align: left;
+  padding: 16px;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+}
+.issue-list button:hover,
+.issue-list button:focus-visible {
+  background: #374151;
+}
+.issue-list button + button {
+  border-top: 1px solid var(--line);
+}
+.issue-list button strong,
+.issue-list button span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.issue-list button strong {
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+.issue-list time,
+.issue-list strong + span,
+.issue-thread time {
+  font-size: 13px;
+  color: #cbd5e1;
+}
+.issue-state {
+  justify-self: start;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 14px;
+  background: #713f12;
+  color: #fde68a;
+}
+.issue-state.done {
+  background: #064e3b;
+  color: #a7f3d0;
+}
+.issue-thread {
+  margin: 20px 0;
+}
+.issue-message {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.issue-message button,
+.issue-post p {
+  margin-top: 12px;
+}
+.issue-post {
+  margin-block: 12px;
+}
+.issue-post strong {
+  margin-right: auto;
+}
+.issue-post.private {
+  background: #422a1d;
+  border-color: #b45309;
+}
+.issue-post.private strong {
+  color: #fde68a;
+}
+@media (max-width: 640px) {
+  .list-form textarea {
+    font-size: 16px;
+  }
+  .issue-list button {
+    grid-template-columns: minmax(0, 1fr) 20px;
+    gap: 10px;
+    padding: 14px;
+  }
+  .issue-list button > span,
+  .issue-list button > time {
+    grid-column: 1;
+  }
+  .issue-list button > svg {
+    grid-column: 2;
+    grid-row: 1/4;
+  }
+  .personal-lists .tabs {
+    gap: 4px;
+  }
+  .list-actions button {
+    font-size: 13px;
+  }
+  .list-row > button {
+    padding-inline: 10px;
+  }
+}

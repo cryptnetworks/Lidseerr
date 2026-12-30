@@ -1,0 +1,74 @@
+.library-selection {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 16px 0 0;
+  overflow-wrap: anywhere;
+}
+.library-selection .confirm-sharing {
+  margin: 8px 0;
+}
+.library-scan form {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.library-scan form :is(input[type='url'], select) {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.library-scan .confirm-sharing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.library-scan .confirm-sharing input[type='checkbox'] {
+  width: 18px;
+  flex: none;
+}
+.scan-buttons,
+.playback-row,
+.playback-row a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.scan-buttons {
+  margin-top: 12px;
+}
+.playback-results {
+  padding-block: 12px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.playback-row {
+  margin-block: 10px;
+  color: #d1d5db;
+}
+.playback-row.playable > svg {
+  color: #6ee7b7;
+}
+.playback-row a {
+  color: #c4b5fd;
+  margin-left: auto;
+  min-height: 36px;
+}
+.playback-row svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.playback-row > div {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+.playback-row small,
+.playback-results > p {
+  display: block;
+  color: #aab5c5;
+  font-size: 0.85rem;
+}

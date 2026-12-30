@@ -1,5 +1,5 @@
 import { ApiError } from './auth.mts';
-import { DockerPeerError } from './service-request.mts';
+import { ServiceDnsError } from './service-request.mts';
 import type { Read } from './service.mts';
 
 type Choice = { id: string; name: string };
@@ -13,7 +13,7 @@ async function load(read: Read, route: string) {
     return await read(route);
   } catch (error) {
     // An upstream error can contain a URL, raw response or credentials.
-    if (error instanceof DockerPeerError)
+    if (error instanceof ServiceDnsError)
       throw new ApiError(409, error.hint('Lidarr'));
     if (
       record(error) &&

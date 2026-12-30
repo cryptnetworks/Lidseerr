@@ -1,5 +1,9 @@
 import type { Source } from '../shared/contracts.mts';
-import { dockerName, servicePort } from '../shared/service-address.mts';
+import {
+  serviceHostname,
+  publicServiceHost,
+  servicePort,
+} from '../shared/service-address.mts';
 import { isIPv4 } from 'node:net';
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
@@ -43,25 +47,35 @@ export async function boundedBytes(
 
 // Check the unparsed authority. URL normalisation would otherwise accept
 // escaped names, dot segments, or an empty port, and discard explicit :80.
-export function canonicalDockerAddress(
+export function canonicalNamedAddress(
   name: Source,
   address: string,
 ): string | undefined {
   if (address.length > 2048) return;
   const match =
-    /^(https?):\/\/([a-z]+)(?::([1-9]\d{0,4}))?((?:\/[a-zA-Z0-9_-]+)*\/?)$/.exec(
+    /^(https?):\/\/([a-zA-Z0-9.-]+)(?::([1-9]\d{0,4}))?((?:\/[a-zA-Z0-9_-]+)*\/?)$/.exec(
       address,
     );
-  if (!match || match[2] !== dockerName(name)) return;
-  const [
-    ,
-    protocol,
-    host,
-    port = servicePort(name, protocol === 'https'),
-    path,
-  ] = match;
-  if (Number(port) > 65535) return;
-  return protocol + '://' + host + ':' + port + path.replace(/\/?$/, '/');
+  if (!match) return;
+  const [, protocol, raw, explicit, path] = match;
+  const host = serviceHostname(name, raw);
+  if (!host || Number(explicit) > 65535) return;
+  const ssl = protocol === 'https';
+  const web = ssl ? '443' : '80';
+  // A URL with a domain follows web port conventions. A short service
+  // name always stores its port so an explicit :80 or :443 survives reload.
+  const port = host.includes('.')
+    ? explicit === web
+      ? undefined
+      : explicit
+    : (explicit ?? servicePort(name, ssl));
+  return (
+    protocol +
+    '://' +
+    host +
+    (port ? ':' + port : '') +
+    path.replace(/\/?$/, '/')
+  );
 }
 
 export function serviceDestination(
@@ -69,15 +83,44 @@ export function serviceDestination(
   address: string,
   key: string,
   http = false,
+  publicHost = '',
 ) {
-  const alias = canonicalDockerAddress(name, address);
-  if (!alias) return privateDestination(address, key, http);
-  if (!key || (!http && alias.startsWith('http:')))
+  const base = canonicalNamedAddress(name, address);
+  if (!publicHost && !base) return privateDestination(address, key, http);
+  if (!base || !key || (!http && base.startsWith('http:')))
     throw Error('Invalid operator configuration');
-  return new URL(alias);
+  const url = new URL(base);
+  if (
+    publicHost &&
+    (http ||
+      url.protocol !== 'https:' ||
+      publicServiceHost(name, publicHost) !== publicHost ||
+      url.hostname !== publicHost)
+  )
+    throw Error(
+      'Public access requires approval for this exact HTTPS hostname.',
+    );
+  return url;
+}
+
+// Keep an approval, queue or library selection from following the same
+// name across the public/private DNS boundary. Legacy scopes stay unchanged.
+export function serviceIdentity({
+  base,
+  publicHost,
+}: {
+  base: string;
+  publicHost?: string;
+}) {
+  return publicHost ? 'public:' + base : base;
 }
 
 export function privateDestination(address: string, key: string, http = false) {
+  const raw =
+    /^https?:\/\/([0-9.]+)(?::([1-9]\d{0,4}))?(?:\/[a-zA-Z0-9_-]+)*\/?$/.exec(
+      address,
+    );
+  if (!raw || !isIPv4(raw[1])) throw Error('Invalid operator configuration');
   const url = new URL(address);
   const host = url.hostname;
   const local = host === '127.0.0.1';

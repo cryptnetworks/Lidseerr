@@ -114,7 +114,7 @@ function run() {
       prior,
       candidate,
       previousSchema: 7,
-      schema: 8,
+      schema: 10,
       submissions: 0,
     }),
   );

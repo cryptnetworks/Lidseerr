@@ -64,6 +64,7 @@ function labels(value: unknown) {
 
 // Only construct identifiers understood by the same-origin Lidarr artwork
 // reader. Never pass through remoteCover, remotePoster, URLs or filesystem paths.
+import { catalogInfo } from './catalog-info.mts';
 function metadata(row: Row, kind: Music['kind']): Music {
   const album = kind === 'album';
   const id = identity(album ? row.foreignAlbumId : row.foreignArtistId);
@@ -85,6 +86,7 @@ function metadata(row: Row, kind: Music['kind']): Music {
     kind,
     id,
     mbid: id,
+    ...catalogInfo(row),
     title,
     localId,
     art: key && localId ? key + '-' + localId : undefined,
@@ -111,6 +113,9 @@ function album(row: Row, localArtist?: Music): Music {
     artist: artist.title,
     artistId: artist.mbid,
     artistMbid: artist.mbid,
+    releaseDate: /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(date)
+      ? date.slice(0, 10)
+      : undefined,
     year: /^\d{4}(?:-|$)/.test(date)
       ? year(Number(date.slice(0, 4)))
       : undefined,
@@ -178,6 +183,27 @@ export async function lookupArtist(
       records.map((a) => album(a)).filter((a) => a.artistMbid === id),
     ),
   ];
+}
+
+// MusicBrainz supplies identifiers for discovery only. The requestable
+// record, artist credit and local library references must all come from Lidarr.
+export async function matchReleaseGroup(
+  read: Read,
+  group: string,
+  artist: string,
+): Promise<Music> {
+  const candidates = await load(read, 'album/lookup', {
+    term: 'mbid:' + identity(group),
+  });
+  if (candidates.length === 1) {
+    const fresh = album(candidates[0]);
+    if (fresh.mbid === group && fresh.artistMbid === identity(artist))
+      return fresh;
+  }
+  throw new ApiError(
+    409,
+    'Lidarr could not confirm a unique match for this artist and album.',
+  );
 }
 
 // A request must still match the exact credit and release group when it leaves

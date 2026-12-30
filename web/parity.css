@@ -1,0 +1,349 @@
+.shell main {
+  min-width: 0;
+}
+.shell aside {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.shell aside nav {
+  padding-bottom: 2rem;
+}
+.shell nav button {
+  white-space: normal;
+}
+.avatar.teal {
+  background: #047857;
+}
+.avatar.blue {
+  background: #1d4ed8;
+}
+.avatar.rose {
+  background: #be123c;
+}
+.avatar.amber {
+  background: #92400e;
+}
+.shell main :is(button, input, select, textarea, form, label) {
+  max-width: 100%;
+  min-width: 0;
+}
+.shell main button {
+  overflow-wrap: anywhere;
+}
+.shell main :is(p, h1, h2, h3, li) {
+  overflow-wrap: anywhere;
+}
+.shell main .tabs {
+  column-gap: 1rem;
+  row-gap: 0;
+}
+.shell main .tabs button {
+  min-height: 44px;
+}
+.shell main .tabs button:hover {
+  color: white;
+  background: #ffffff08;
+}
+.shell main a {
+  color: #c4b5fd;
+}
+.shell main a:hover {
+  text-decoration: underline;
+}
+.profile-summary dd {
+  font-size: 1.65rem;
+}
+.profile-summary {
+  gap: 1.5rem;
+  margin: 1.5rem 0;
+}
+.profile-fields,
+.permission-grid {
+  max-width: none;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  align-items: end;
+}
+.profile-fields label,
+.permission-grid label,
+.member-tools label,
+.member-tools input:not([type='checkbox']) {
+  display: grid;
+  gap: 0.4rem;
+  width: 100%;
+}
+.member-tools label:has(input[type='checkbox']) {
+  display: flex;
+}
+.member-tools details,
+.readiness,
+.customize,
+.filter-panel {
+  border-block-end: 1px solid var(--line);
+  padding: 1rem 0;
+}
+.member-tools summary,
+.readiness summary,
+.customize summary,
+.filter-panel summary {
+  font-weight: 600;
+  cursor: pointer;
+  color: #c7d2fe;
+}
+.member-tools details[open] summary,
+.readiness[open] summary,
+.customize[open] summary,
+.filter-panel[open] summary {
+  margin-block-end: 1rem;
+}
+.readiness {
+  margin-block-end: 1.25rem;
+}
+.readiness ol {
+  display: grid;
+  gap: 0.85rem;
+  list-style: none;
+  padding: 0;
+}
+.readiness li {
+  display: flex;
+  align-items: start;
+  gap: 0.7rem;
+}
+.readiness li svg {
+  margin-top: 0.12rem;
+  flex: none;
+  color: #9ca3af;
+}
+.readiness .good svg {
+  color: #34d399;
+}
+.readiness .blocked svg {
+  color: #fbbf24;
+}
+.readiness li p {
+  font-size: 0.875rem;
+}
+.shell .discovery dialog {
+  border-radius: 14px;
+  box-shadow: 0 25px 70px #0008;
+}
+.shell .discovery dialog::backdrop {
+  background: #030712cc;
+  backdrop-filter: blur(5px);
+}
+.shell .album-info,
+.shell .artist-meta {
+  background: linear-gradient(125deg, #312e81aa, #1f2937 80%);
+}
+.shell .artist-meta {
+  padding: 1.25rem;
+  border-radius: 0.75rem;
+}
+.album-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 1rem;
+}
+.album-links .artist-link {
+  min-block-size: 2.5rem;
+}
+.shell .album-info .cover,
+.shell .artist-meta .cover {
+  box-shadow: 0 12px 30px #0005;
+}
+.shell .music-card .cover {
+  transition: box-shadow 0.16s ease;
+}
+.shell .music-card:is(:focus-visible, :hover) .cover {
+  box-shadow: 0 0 0 2px #818cf8;
+}
+.shell .music-card.artist img {
+  border-radius: 50%;
+}
+.shell .card-action {
+  z-index: 1;
+}
+.shell .loading {
+  padding-block: 0.25rem;
+}
+.shell .discovery .empty button svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  color: inherit;
+}
+.shell .empty button {
+  margin-top: 1rem;
+}
+@media (max-width: 640px) {
+  .shell .tabs {
+    margin-top: 0.85rem;
+  }
+  .shell .tabs button {
+    font-size: 0.85rem;
+  }
+  .shell .profile-summary {
+    gap: 1rem;
+  }
+  .shell .discovery .artist-meta {
+    align-items: start;
+    padding: 0.85rem;
+  }
+  .mobile {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .shell main {
+    padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}
+html[dir='rtl']
+  :is(button, input, select, label, .music-card, summary, article) {
+  text-align: start;
+}
+html[dir='rtl'] .shell main {
+  text-align: start;
+}
+html[dir='rtl'] .quick input {
+  padding-inline: 3rem;
+}
+.customize,
+.filter-panel {
+  padding-block: 0.65rem;
+  border: 0;
+}
+.customize summary,
+.filter-panel summary {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  font-size: 0.9rem;
+}
+.customize summary svg,
+.filter-panel summary svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.customize ol {
+  padding: 0;
+  max-width: 38rem;
+}
+.customize li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-block-start: 1px solid var(--line);
+  padding: 0.45rem;
+}
+.customize li label {
+  margin-inline-end: auto;
+}
+.customize li button {
+  padding: 0.45rem;
+}
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  align-items: end;
+  gap: 0.9rem;
+  padding-bottom: 1rem;
+}
+.filter-grid label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.filter-grid input {
+  margin: 0;
+}
+.catalog-group {
+  margin: 1.5rem 0;
+}
+.catalog-group h2 {
+  margin-block-end: 1rem;
+}
+.search-chip {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.search-chip button {
+  border-radius: 0;
+}
+.card-action.Imported {
+  background: #047857;
+}
+.card-action.Partial,
+.card-action.Pending {
+  background: #b45309;
+}
+.card-action.Approved {
+  background: #4338ca;
+}
+@media (min-width: 1024px) {
+  html[dir='rtl'] .shell {
+    padding: 0 256px 0 0;
+  }
+  html[dir='rtl'] header {
+    left: 0;
+    right: 256px;
+  }
+}
+html[dir='rtl'] aside {
+  right: 0;
+  left: auto;
+  border-right: none;
+  border-left: 1px solid var(--line);
+}
+html[dir='rtl'] .profile .popup {
+  right: auto;
+  left: 0;
+}
+html[dir='rtl'] .music-strip {
+  direction: ltr;
+}
+html[dir='rtl'] .music-card {
+  direction: rtl;
+}
+.shell .discovery dialog.album-page {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: #111827;
+}
+.album-page .album-scroll {
+  height: 100dvh;
+  max-height: 100dvh;
+  background: linear-gradient(150deg, #312e8160, #111827 65%);
+}
+.shell .album-page .album-info {
+  grid-template-columns: min(32%, 260px) minmax(0, 1fr);
+  padding: clamp(1rem, 5vw, 5rem) max(var(--inset), calc(50vw - 540px));
+  border-radius: 0;
+}
+.album-page .album-info h2 {
+  font-size: clamp(1.45rem, 4vw, 3.5rem);
+  padding-inline-end: 2rem;
+}
+.album-page .album-body {
+  max-width: 1140px;
+  margin: auto;
+  padding-bottom: 6rem;
+}
+.readiness .row {
+  gap: 0.9rem;
+  margin-bottom: 0.8rem;
+  font-size: 0.88rem;
+}

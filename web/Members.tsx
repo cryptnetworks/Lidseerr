@@ -1,3 +1,5 @@
+import { InviteByEmail } from './MemberMail.tsx';
+import { MemberTools } from './Profiles.tsx';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowPathIcon,
@@ -362,6 +364,13 @@ export function Members({ session }: { session: Session }) {
       {code && <Invitation code={code} hide={() => reveal('')} />}
       {data && (
         <>
+          <InviteByEmail session={session} refreshed={reload} />
+          <MemberTools
+            session={session}
+            members={data.members}
+            update={update}
+            disabled={disabled}
+          />
           {data.invites.length > 0 && (
             <div className="people-pending">
               <h2>Pending invitations</h2>

@@ -136,6 +136,7 @@ function coverage(
     observedAt: Date.now(),
     profile,
     covered,
+    releaseMbid: mbid(release.foreignReleaseId),
     expected: tracks.length,
     edition: display(release.disambiguation) || undefined,
     tracks: tracks
@@ -219,7 +220,20 @@ export async function albumStatus(
         item.secondaryTypes,
         lookupRelease,
       );
-      return { state: 'missing', profile, observedAt: Date.now(), tracks: [] };
+      return {
+        state: 'missing',
+        profile,
+        observedAt: Date.now(),
+        tracks: [],
+        ...(lookupRelease &&
+        mbid(lookupRelease.foreignReleaseId) &&
+        positive(lookupRelease.trackCount)
+          ? {
+              releaseMbid: mbid(lookupRelease.foreignReleaseId),
+              expected: Number(lookupRelease.trackCount),
+            }
+          : {}),
+      };
     }
     if (result.length !== 1) return unknown('ambiguous');
     const album = result[0];

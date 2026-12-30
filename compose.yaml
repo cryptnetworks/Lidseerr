@@ -1,6 +1,6 @@
 services:
   lidseerr:
-    image: '${LIDSEERR_IMAGE:-ghcr.io/cryptnetworks/lidseerr:v0.1.2}'
+    image: '${LIDSEERR_IMAGE:-ghcr.io/cryptnetworks/lidseerr:v0.2.0}'
     user: '65532:65532'
     init: true
     read_only: true
@@ -19,6 +19,7 @@ services:
       LIDSEERR_BIND: '0.0.0.0'
       PUBLIC_ORIGIN: '${PUBLIC_ORIGIN:-http://127.0.0.1:5056}'
       # Optional opt-ins for an existing UI-managed Lidarr connection.
+      LIDARR_PUBLIC_HTTPS_HOST: '${LIDARR_PUBLIC_HTTPS_HOST:-}'
       LIDARR_URL: '${LIDARR_URL:-}'
       PUBLIC_BACKDROPS: '${PUBLIC_BACKDROPS:-}'
       LIDARR_SUBMISSION_URL: '${LIDARR_SUBMISSION_URL:-}'

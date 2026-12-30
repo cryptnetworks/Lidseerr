@@ -116,10 +116,14 @@ try {
   await check('login');
   const drill = JSON.parse(
     run(
-      '--mount',
-      'type=bind,source=' +
-        tools('restore-drill.mts') +
-        ',target=/app/tools/restore-drill.mts,readonly',
+      ...['restore-drill.mts', 'schema-fixture.mts'].flatMap((name) => [
+        '--mount',
+        'type=bind,source=' +
+          tools(name) +
+          ',target=/app/tools/' +
+          name +
+          ',readonly',
+      ]),
       id,
       'node',
       'tools/restore-drill.mts',
@@ -129,7 +133,7 @@ try {
     event: 'restore_drill_passed',
     platform: 'linux',
     arch,
-    schema: 8,
+    schema: 10,
     submissions: 0,
   });
   console.log(

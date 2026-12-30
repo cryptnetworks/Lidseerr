@@ -1,3 +1,11 @@
+import { Recovery, MailAccount } from './MemberMail.tsx';
+import { ProfileSettings } from './Profiles.tsx';
+import { FormatDate, Translate } from './components/Controls.tsx';
+import { translate as t, setLocale, dateText } from './locale.mts';
+import { Lists } from './Lists.tsx';
+import { can } from '../shared/access.mts';
+import type { RequestView } from '../shared/request-parity.mts';
+import { BookmarkIcon } from '@heroicons/react/24/outline';
 import { Settings } from './Settings.tsx';
 import { Members } from './Members.tsx';
 import { Activity } from './Activity.tsx';
@@ -38,6 +46,7 @@ import {
 import { request } from './api.mts';
 import type { Session, Source } from '../shared/contracts.mts';
 import './style.css';
+import './parity.css';
 
 const Title = createContext('Lidseerr');
 function Brand() {
@@ -160,10 +169,11 @@ function submit(e: FormEvent<HTMLFormElement>) {
     string
   >;
 }
-function reloadAccounts() {
+function reloadAccounts(preserve = false) {
   const channel = new BroadcastChannel('lidseerr-session');
   channel.postMessage('changed');
   channel.close();
+  if (!preserve) history.replaceState(null, '', location.pathname);
   location.reload();
 }
 function useAction() {
@@ -195,7 +205,7 @@ function Login({ setup }: { setup: boolean }) {
           const data = submit(e);
           void run(async () => {
             await request(joining ? 'signup' : 'login', undefined, data);
-            reloadAccounts();
+            reloadAccounts(true);
           });
         }}
       >
@@ -245,6 +255,7 @@ function Login({ setup }: { setup: boolean }) {
             >
               {joining ? 'Back to sign in' : 'Use an invitation'}
             </button>
+            {!joining && <Recovery />}
           </>
         )}
       </form>
@@ -255,7 +266,9 @@ function Account({ session }: { session: Session }) {
   const { busy, message, run } = useAction();
   return (
     <>
-      <h1>{session.user.username}</h1>
+      <h1>{session.profile?.display || session.user.username}</h1>
+      <ProfileSettings session={session} />
+      <MailAccount session={session} />
       <p>
         {session.user.role === 'listener'
           ? 'Listener access. Request albums and follow their progress.'
@@ -310,11 +323,22 @@ function Shell({
 }) {
   const admin = session.user.role === 'admin',
     staff = session.user.role !== 'listener';
+  const [online, connection] = useState(navigator.onLine);
+  useEffect(() => {
+    const update = () => connection(navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
   const [source, select] = useState<Source>();
   const [term, setTerm] = useState('');
+  const [requesting, setRequesting] = useState(false);
   const [visit, bump] = useState(0);
   const [setupSource, configure] = useState<Source>();
-  const [linkedRequest, link] = useState<number>();
+
   const inbox = useInbox(session);
   const unread = inbox.data?.unread ?? 0;
   const pages = [
@@ -327,6 +351,11 @@ function Shell({
         ]
       : []),
     { name: 'Notifications', icon: BellIcon, view: Notifications },
+    ...((['lists', 'issues', 'blocklist', 'manageIssues'] as const).some((p) =>
+      can(session.user, p),
+    )
+      ? [{ name: 'Lists & Issues', icon: BookmarkIcon, view: Lists }]
+      : []),
     ...(admin
       ? [
           { name: 'People', icon: UsersIcon, view: Members },
@@ -337,11 +366,51 @@ function Shell({
       : []),
     { name: 'My account', icon: UserCircleIcon, view: Account },
   ];
-  const [page, choose] = useState(() =>
-    admin && session.setupPending
-      ? pages.findIndex((p) => p.view === Setup)
-      : 0,
-  );
+  const slug = (n: number) =>
+    pages[n].view === Requests
+      ? 'requests'
+      : pages[n].view === Imports
+        ? 'imports'
+        : pages[n].name.toLowerCase().replace(/[^a-z]+/g, '-');
+  function route() {
+    const [key, part, value] = location.hash.slice(1).split('/');
+    const n = pages.findIndex((_, i) => slug(i) === key);
+    const tab: RequestView =
+      part === 'review' || part === 'delivery' || part === 'history'
+        ? part
+        : 'mine';
+    const id = key === 'imports' ? part : key === 'requests' ? value : '';
+    return {
+      page:
+        n < 0
+          ? admin && session.setupPending
+            ? pages.findIndex((p) => p.view === Setup)
+            : 0
+          : n,
+      tab,
+      id:
+        /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))
+          ? Number(id)
+          : undefined,
+    };
+  }
+  const [page, choose] = useState(() => route().page);
+  const [tab, setTab] = useState<RequestView>(() => route().tab);
+  useEffect(() => {
+    function restore() {
+      const target = route();
+      if (
+        target.page === 0 &&
+        page === 0 &&
+        location.hash.startsWith('#discover')
+      )
+        return;
+      navigate(target.page, '', target.id, target.tab, true);
+    }
+    window.addEventListener('hashchange', restore);
+    return () => window.removeEventListener('hashchange', restore);
+  });
+  const [linkedRequest, link] = useState<number | undefined>(() => route().id);
   const View = pages[page].view;
   const { run, message } = useAction();
   useEffect(() => {
@@ -355,7 +424,7 @@ function Shell({
         );
         if (latest.csrf !== session.csrf) location.reload();
       } catch {
-        location.reload();
+        if (navigator.onLine) location.reload();
       }
     };
     const timer = setInterval(check, 60000);
@@ -373,12 +442,26 @@ function Shell({
   const filtered = pages.filter((p) =>
     p.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
-  function navigate(n: number, music = '', requestId?: number) {
+  function navigate(
+    n: number,
+    music = '',
+    requestId?: number,
+    view: RequestView = 'mine',
+    restoring = false,
+  ) {
+    const next =
+      '#' +
+      slug(n) +
+      (pages[n].view === Requests ? '/' + view : '') +
+      (requestId ? '/' + requestId : '');
+    if (!restoring && next !== location.hash) history.pushState(null, '', next);
+    setTab(view);
     if (pages[n].view === Notifications) inbox.reload();
     if (pages[n].view === Settings || pages[n].view === Setup)
       select(undefined);
     configure(undefined);
     link(requestId);
+    setRequesting(false);
     setTerm(music);
     bump((value) => value + 1);
     choose(n);
@@ -420,7 +503,7 @@ function Shell({
       onClick={() => navigate(n)}
     >
       <Icon />
-      {name}
+      {t(name)}
     </button>
   ));
   return (
@@ -449,12 +532,12 @@ function Shell({
           <MagnifyingGlassIcon />
           <input
             type="search"
-            aria-label="Search artists, albums and pages"
+            aria-label={t('Search artists, albums and pages')}
             aria-describedby={
               results && query.trim() ? 'search-sharing' : undefined
             }
             maxLength={100}
-            placeholder="Search artists and albums"
+            placeholder={t('Search music')}
             value={query}
             onChange={(e) => {
               search(e.target.value);
@@ -506,12 +589,14 @@ function Shell({
         </button>
         <div className="profile">
           <button
-            className="avatar"
+            className={'avatar ' + (session.profile?.avatar ?? 'violet')}
             aria-label="Account menu"
             aria-expanded={menu}
             onClick={() => expand(!menu)}
           >
-            {session.user.username.slice(0, 1).toUpperCase()}
+            {(session.profile?.display || session.user.username)
+              .slice(0, 1)
+              .toUpperCase()}
           </button>
           {menu && (
             <div className="popup">
@@ -521,7 +606,7 @@ function Shell({
               </div>
               <button onClick={() => navigate(pages.length - 1)}>
                 <UserCircleIcon />
-                My account
+                {t('My account')}
               </button>
               <button
                 onClick={() =>
@@ -532,7 +617,7 @@ function Shell({
                 }
               >
                 <ArrowRightStartOnRectangleIcon />
-                Sign out
+                {t('Sign out')}
               </button>
               <p role="alert">{message}</p>
             </div>
@@ -540,16 +625,41 @@ function Shell({
         </div>
       </header>
       <main>
+        {!online && (
+          <p className="notice" role="status">
+            {t('Offline')} · Reconnect to refresh. No requests are queued on
+            this device.
+          </p>
+        )}
         <View
           session={session}
           key={visit}
           source={source}
           select={select}
           term={term}
+          requesting={requesting}
+          requestMusic={() => {
+            navigate(0);
+            setRequesting(true);
+          }}
           clear={() => navigate(0)}
           accountsChanged={reloadAccounts}
           inbox={inbox}
           linkedRequest={linkedRequest}
+          initialView={tab}
+          initialRequest={linkedRequest}
+          openRequests={(view: RequestView, id?: number) =>
+            navigate(
+              pages.findIndex((p) => p.view === Requests),
+              '',
+              id,
+              view,
+            )
+          }
+          searchMusic={(value: string) => {
+            navigate(0, value);
+            setRequesting(true);
+          }}
           initialSource={setupSource}
           onTitle={onTitle}
           openHealth={() => navigate(pages.findIndex((p) => p.view === Health))}
@@ -585,13 +695,13 @@ function Shell({
             onClick={() => navigate(n)}
           >
             <Icon />
-            {name === 'Import Assistance' ? 'Imports' : name}
+            {t(name === 'Import Assistance' ? 'Imports' : name)}
           </button>
         ))}
         {pages.length > 3 && (
           <button aria-expanded={drawer} onClick={() => open(!drawer)}>
             <EllipsisHorizontalIcon />
-            More
+            {t('More')}
           </button>
         )}
       </nav>
@@ -622,6 +732,7 @@ function SessionView({ onTitle }: { onTitle: (value: string) => void }) {
         NonNullable<typeof state> & { title?: string }
       >('session');
       onTitle(next.title ?? 'Lidseerr');
+      setLocale('user' in next ? next.profile : undefined);
       set(next);
     });
     return () => channel.close();
@@ -642,7 +753,11 @@ function SessionView({ onTitle }: { onTitle: (value: string) => void }) {
       </main>
     );
   return 'user' in state ? (
-    <Shell key={state.user.id} session={state} onTitle={onTitle} />
+    <Translate.Provider value={t}>
+      <FormatDate.Provider value={dateText}>
+        <Shell key={state.user.id} session={state} onTitle={onTitle} />
+      </FormatDate.Provider>
+    </Translate.Provider>
   ) : (
     <Login setup={state.setup} />
   );

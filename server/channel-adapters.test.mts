@@ -485,6 +485,7 @@ test('clearing during resolution prevents stale inserts and unsafe DNS answers a
   await assert.rejects(
     sendChannel('Webhook', hook, 'test', {
       clear() {},
+      size: () => 0,
       resolve: async () => '127.0.0.1',
     }),
   );

@@ -19,7 +19,7 @@ import {
 
 const route = '/api/v1/push';
 const limits = { config: { rateLimit: { max: 10, timeWindow: 60000 } } };
-function validate(sub: PushSubscription) {
+export function validatePush(sub: PushSubscription) {
   // A subscription is a capability URL. Only browser push services may receive the payload.
   if (
     typeof sub.endpoint !== 'string' ||
@@ -33,6 +33,26 @@ function validate(sub: PushSubscription) {
   )
     throw new ApiError(400, 'Unsupported browser push subscription.');
 }
+export function pushKeys(
+  db: DatabaseSync,
+  dir: string,
+  create = false,
+): VapidKeys | undefined {
+  const row = db.prepare('SELECT credential FROM push_key WHERE id=1').get();
+  if (row)
+    return JSON.parse(loadPrivate(dir, 'push:vapid', String(row.credential)));
+  if (!create) return;
+  const next = generateVAPIDKeys();
+  const saved = savePrivate(dir, 'push:vapid', JSON.stringify(next));
+  try {
+    db.prepare('INSERT INTO push_key VALUES(1,?)').run(saved.credential);
+  } catch (err) {
+    saved.rollback();
+    throw err;
+  }
+  saved.committed();
+  return next;
+}
 export function registerPush(
   app: FastifyInstance,
   db: DatabaseSync,
@@ -45,13 +65,7 @@ export function registerPush(
   const purpose = (id: number) => 'push:subscription:' + id;
   const existing = (id: number) =>
     db.prepare('SELECT * FROM push_subscriptions WHERE userId=?').get(id);
-  function keys(): VapidKeys | undefined {
-    const row = db.prepare('SELECT credential FROM push_key WHERE id=1').get();
-    if (row)
-      return JSON.parse(
-        loadPrivate(dir!, 'push:vapid', String(row.credential)),
-      );
-  }
+  const keys = () => pushKeys(db, dir);
   function audit(user: User, action: string) {
     db.prepare("INSERT INTO events VALUES('push',?,?,?,'success')").run(
       Date.now(),
@@ -65,17 +79,7 @@ export function registerPush(
   app.post(route + '/key', limits, async (req) => {
     authorize(req, 'recent');
     body(req);
-    const pair = keys();
-    if (pair) return { publicKey: pair.publicKey };
-    const next = generateVAPIDKeys();
-    const saved = savePrivate(dir, 'push:vapid', JSON.stringify(next));
-    try {
-      db.prepare('INSERT INTO push_key VALUES(1,?)').run(saved.credential);
-    } catch (err) {
-      saved.rollback();
-      throw err;
-    }
-    return { publicKey: next.publicKey };
+    return { publicKey: pushKeys(db, dir, true)!.publicKey };
   });
   app.post(route + '/subscribe', limits, async (req) => {
     const user = authorize(req, 'recent');
@@ -89,7 +93,7 @@ export function registerPush(
     if (!publicKey || keys()?.publicKey !== publicKey)
       throw new ApiError(409, 'Refresh and subscribe again.');
     const sub = { endpoint, keys: { p256dh, auth } };
-    validate(sub);
+    validatePush(sub);
     const saved = savePrivate(
       dir,
       purpose(user.id),
@@ -143,7 +147,7 @@ export function registerPush(
         const sub: PushSubscription = JSON.parse(
           loadPrivate(dir, purpose(Number(row.userId)), String(row.credential)),
         );
-        validate(sub);
+        validatePush(sub);
         try {
           await send(sub, channelMessage(event), {
             vapidDetails: {

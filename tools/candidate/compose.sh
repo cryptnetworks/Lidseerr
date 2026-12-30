@@ -6,7 +6,7 @@ if [[ $# != 1 || ! $1 =~ ^(lidseerr:smoke|ghcr\.io/cryptnetworks/lidseerr@sha256
   echo 'Pass lidseerr:smoke or the pulled GHCR image pinned by digest.' >&2
   exit 2
 fi
-unset PUBLIC_ORIGIN LIDARR_URL LIDARR_SUBMISSION_URL PUBLIC_BACKDROPS DOCKER_DEFAULT_PLATFORM
+unset PUBLIC_ORIGIN LIDARR_URL LIDARR_PUBLIC_HTTPS_HOST LIDARR_SUBMISSION_URL PUBLIC_BACKDROPS DOCKER_DEFAULT_PLATFORM
 unset COMPOSE_PROFILES COMPOSE_ENV_FILES
 export COMPOSE_DISABLE_ENV_FILE=1 COMPOSE_FILE="$PWD/compose.yaml"
 LIDSEERR_IMAGE=$(docker image inspect --format '{{.Id}}' "$1")

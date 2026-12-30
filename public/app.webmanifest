@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "Lidseerr",
+  "short_name": "Lidseerr",
+  "description": "Find artists, request albums and follow your music library.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#111827",
+  "theme_color": "#111827",
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}
+  ],
+  "shortcuts": [
+    {"name":"Discover", "url":"/#discover"},
+    {"name":"My Requests", "url":"/#requests/mine"},
+    {"name":"Notifications", "url":"/#notifications"}
+  ]
+}
