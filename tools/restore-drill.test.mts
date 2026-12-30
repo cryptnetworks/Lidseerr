@@ -48,7 +48,7 @@ test('restore rehearsal uses disposable storage, verifies recovery and never sub
     event: 'restore_drill_passed',
     platform: process.platform,
     arch: process.arch,
-    schema: 8,
+    schema: 9,
     submissions: 0,
   });
 });

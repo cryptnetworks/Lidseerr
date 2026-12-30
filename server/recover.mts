@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { hiddenPassword } from './terminal.mts';
 import { lstatSync } from 'node:fs';
-import { dbPath } from './database.mts';
+import { currentSchema, dbPath } from './database.mts';
 import { hashPassword } from './auth.mts';
 import { acquireLock } from './lock.mts';
 
@@ -22,7 +22,8 @@ export async function recoverAdministrator(
         'PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE',
       );
       if (
-        db.prepare('PRAGMA user_version').get()?.user_version !== 8 ||
+        db.prepare('PRAGMA user_version').get()?.user_version !==
+          currentSchema ||
         db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
         db.prepare('PRAGMA foreign_key_check').get()
       )

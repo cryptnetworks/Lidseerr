@@ -152,14 +152,23 @@ function createManagedConnections(db: DatabaseSync) {
   `);
 }
 
+export const currentSchema = 9;
+
+function upgradeSearchAndConnections(db: DatabaseSync) {
+  db.exec(`ALTER TABLE metadata_settings ADD COLUMN search INTEGER NOT NULL DEFAULT 0 CHECK(search IN (0,1));
+    ALTER TABLE managed_connections ADD COLUMN publicHost TEXT NOT NULL DEFAULT '' CHECK(publicHost='' OR allowHttp=0);
+    PRAGMA user_version=${currentSchema};`);
+}
+
 export function migrate(db: DatabaseSync, initialize = false) {
   db.exec(
     'PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;',
   );
   transaction(db, () => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
-    if (version === 8) return;
-    if (version === 7) return createManagedConnections(db);
+    if (version === currentSchema) return;
+    if (version === 7) createManagedConnections(db);
+    if (version === 7 || version === 8) return upgradeSearchAndConnections(db);
     if (
       typeof version !== 'number' ||
       version < 0 ||
@@ -242,6 +251,7 @@ export function migrate(db: DatabaseSync, initialize = false) {
       DROP INDEX IF EXISTS one_setup;
       PRAGMA user_version=7;`);
     createManagedConnections(db);
+    upgradeSearchAndConnections(db);
   });
 }
 export function firstAdminPending(db: DatabaseSync) {
