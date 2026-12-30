@@ -77,8 +77,8 @@ export type RequestPage = Omit<RequestList, 'items'> & {
 };
 export type RecentRequests = {
   recent: Pick<
-    RequestItem,
-    'id' | 'title' | 'artist' | 'decision' | 'processing' | 'group'
+    Entry,
+    'id' | 'title' | 'artist' | 'decision' | 'processing' | 'group' | 'art'
   >[];
   pending?: number;
   delivery?: number;

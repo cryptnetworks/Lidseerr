@@ -739,6 +739,13 @@ header {
     box-shadow 0.15s,
     transform 0.15s;
 }
+.cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .cover.artist {
   border-radius: 50%;
 }

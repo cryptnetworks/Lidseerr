@@ -544,6 +544,27 @@ async function walk(
   );
 }
 
+async function checkCover(container: Locator, label: string) {
+  stage(label);
+  const photo = container.locator('.cover img').first();
+  await photo.scrollIntoViewIfNeeded();
+  const fits = await photo.evaluate(async (image) => {
+    if (!(image instanceof HTMLImageElement)) return false;
+    await image.decode();
+    const area = image.parentElement!.getBoundingClientRect();
+    const rect = image.getBoundingClientRect();
+    return (
+      image.naturalWidth > image.naturalHeight &&
+      area.width > 0 &&
+      getComputedStyle(image).objectFit === 'cover' &&
+      rect.x <= area.x + 1 &&
+      rect.y <= area.y + 1 &&
+      rect.right >= area.right - 1 &&
+      rect.bottom >= area.bottom - 1
+    );
+  });
+  check(fits, label);
+}
 async function parity(browser: Browser) {
   const page = await screen(browser, 1280);
   const nav = page.locator('aside nav');
@@ -582,6 +603,10 @@ async function parity(browser: Browser) {
     .filter({ hasText: 'Morning Light' })
     .getByRole('img', { name: 'In Plex' })
     .waitFor();
+  await checkCover(
+    page.locator('.music-card.album'),
+    'album art fills its frame',
+  );
   await scan(page, 'unified discover', [390, 1280]);
   await page.setViewportSize({ width: 390, height: 900 });
   await activate(page.locator('nav.mobile'), 'More');
@@ -597,6 +622,11 @@ async function parity(browser: Browser) {
   await page.locator('dialog').waitFor({ state: 'detached' });
   for (const name of ['Albums', 'Artists', 'Discover']) {
     await activate(nav, name);
+    if (name === 'Artists')
+      await checkCover(
+        page.locator('.music-card.artist'),
+        'artist portrait fills its frame',
+      );
     await page
       .locator(name === 'Artists' ? '.music-card.artist' : '.music-card.album')
       .first()
@@ -640,6 +670,7 @@ async function parity(browser: Browser) {
     .getByRole('status')
     .filter({ hasText: 'Pending review' })
     .waitFor();
+  await checkCover(detail, 'dialog artwork fills its frame');
   await scan(listener, 'Plex request', [390, 1280]);
   await activate(detail, 'Close album');
   await listener.locator('dialog').waitFor({ state: 'detached' });
@@ -651,6 +682,16 @@ async function parity(browser: Browser) {
   await scan(listener, 'request badge', [390, 1280]);
   await activate(listener, 'Back');
   await listener.getByRole('img', { name: 'In Plex' }).first().waitFor();
+  await checkCover(
+    listener.locator('.request-recents'),
+    'recent request cover fills its frame',
+  );
+  await activate(listener.locator('nav.mobile'), 'Requests');
+  await checkCover(
+    listener.locator('.request-emblem'),
+    'request thumbnail fills its frame',
+  );
+  await scan(listener, 'request with artwork', [390, 1280]);
   await listener.context().close();
   await page.locator('.customize summary').click();
   await activate(page, 'Move down Recent requests');

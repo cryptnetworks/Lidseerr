@@ -100,6 +100,7 @@ export function RequestShelf({
                     kind: 'album',
                     id: String(entry.id),
                     mbid: entry.group,
+                    art: entry.art,
                     title: entry.title,
                   }}
                 />

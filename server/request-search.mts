@@ -81,13 +81,19 @@ export function registerRequestSearch(
     const recent = allowed(db, actor, 'recent')
       ? (db
           .prepare(
-            `SELECT r.id,s.title,s.artist,r.releaseGroup AS "group",r.decision,r.processing
+            `SELECT r.id,s.title,s.artist,s.artistMbid,r.releaseGroup AS "group",r.decision,r.processing
       ${joins} WHERE ${scope.mine} ORDER BY r.created DESC,r.id DESC LIMIT 5`,
           )
-          .all({ me: actor.id }) as RecentRequests['recent'])
+          .all({ me: actor.id }) as (RecentRequests['recent'][number] & {
+          artistMbid: string;
+        })[])
       : [];
+    const covers = recent.length ? requestCovers?.() : undefined;
     return {
-      recent,
+      recent: recent.map(({ artistMbid, ...item }) => ({
+        ...item,
+        art: covers?.get(artistMbid + ':' + item.group),
+      })),
       ...(allowed(db, actor, 'review') && {
         pending: Number(
           db
