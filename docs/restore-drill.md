@@ -11,7 +11,7 @@ node tools/restore-drill.mts
 node --test tools/restore-drill.test.mts
 ```
 
-The first command takes no arguments. It ignores the configured application directory, creates a private temporary directory and removes its fixtures on exit. Use local storage with SQLite WAL and file locking. Expect one `restore_drill_passed` JSON record with the platform, architecture, schema 8 and zero submissions. A failure exits nonzero and reports the stage without credentials or paths.
+The first command takes no arguments. It ignores the configured application directory, creates a private temporary directory and removes its fixtures on exit. Use local storage with SQLite WAL and file locking. Expect one `restore_drill_passed` JSON record with the platform, architecture, schema 9 and zero submissions. A failure exits nonzero and reports the stage without credentials or paths.
 
 The check runs a clean restore in another directory and a simulated schema 7 migration conflict. The tests also reject mismatched backup generations and verify that the command cannot target a supplied database.
 
@@ -35,8 +35,8 @@ The runner uses local image IDs and six fresh, network-isolated containers with 
 | Seed | Schema 7 creates two accounts, settings, requests, a hold, history, inbox records, alert state and three submission jobs. Quiesce writers and back up committed WAL data with SQLite’s backup API. |
 | Fail | Inject a conflicting table into an isolated copy. Verify the candidate migration fails and rolls back the new tables, version and data. |
 | Rollback | Restore the unchanged snapshot into an empty directory under the previous image. Verify the old schema, run its recovery procedure, sign in and check health and readiness through the application. |
-| Upgrade | Restore another clean copy under the candidate, migrate to schema 8 and repeat the recovery, sign-in and readiness checks. |
-| Backup | Create a fresh schema 8 database with managed credentials and external alerts configured. Take a consistent SQLite snapshot and copy `managed-credentials/` to separate private storage while writers are stopped. Keep test-only fingerprints there to verify the pair. |
+| Upgrade | Restore another clean copy under the candidate, migrate to schema 9 and repeat the recovery, sign-in and readiness checks. |
+| Backup | Create a fresh schema 9 database with managed credentials and external alerts configured. Take a consistent SQLite snapshot and copy `managed-credentials/` to separate private storage while writers are stopped. Keep test-only fingerprints there to verify the pair. |
 | Restore | In a clean container with both backup volumes read-only, verify the pair and restore SQLite first. Confirm the missing Lidarr key blocks loading. Restore the matching private files, run offline recovery, verify credentials and reconcile jobs. |
 
 ## Evidence and release decision

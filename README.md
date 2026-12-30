@@ -6,6 +6,10 @@ Browse shared music from Lidarr, Plex, Jellyfin and Navidrome. Search Lidarr bey
 
 When an import stalls, [Import Assistance](docs/import-assistance.md) compares the monitored and detected editions, including standard and deluxe releases. Administrators can review missing tracks, correct the match in Lidarr and recheck the import. Members get [notifications](docs/notifications.md) without seeing private queue diagnostics.
 
+See the [Seerr feature comparison and delivery plan](docs/seerr-parity.md) for music workflows and acceptance tests.
+
+**In development** — Custom hostnames, explicit public HTTPS approval, direct catalog requests and optional MusicBrainz search require a build from this branch. The v0.1.2 image below predates these changes.
+
 ## Install with Docker Compose
 
 For Linux amd64 or arm64, start with the [v0.1.2 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.1.2), [verify the image](docs/release-verification.md) and follow the [installation guide](docs/installation.md). If the release or evidence is missing, wait for a verified release. From the directory containing the tagged [compose.yaml](compose.yaml), run these commands for a **new** installation.

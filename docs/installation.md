@@ -18,13 +18,13 @@ docker compose ps
 Bootstrap creates the database and the first administrator. Type the same unique 15–256 character password twice at the hidden prompts. No setup token is involved. Keep the password out of arguments, environment variables and pipes. Wait for **Administrator created** before starting the service. A claimed database requires [recovery](#administrator-recovery) if you lose access.
 
 4. Open [http://127.0.0.1:5056](http://127.0.0.1:5056) on the host and sign in. For a remote server, first run `ssh -NT -L 127.0.0.1:5056:127.0.0.1:5056 user@server` from your workstation and open the same address there. Use the literal IPv4 address and port. Leave `PUBLIC_ORIGIN` unset for this first login.
-5. In **Setup**, connect Lidarr and optionally Plex, Jellyfin or Navidrome. Use a private IPv4 address reachable from the container or the [matching Docker service name](#music-services-on-a-shared-docker-network). Prefer HTTPS with a trusted certificate for that IP or name. Approve HTTP only on a trusted isolated LAN because it exposes the key in transit. Enter the API key or token in the form, choose **Test connection**, select Lidarr's root folder and quality and metadata profiles or the music library, then **Save**. Choose **Finish setup**.
+5. In **Setup**, connect Lidarr and optionally Plex, Jellyfin or Navidrome. Use a private IPv4 address reachable from the container or the [matching Docker service name](#music-services-on-a-shared-docker-network). [Custom hostnames and domains](#custom-hostnames-and-domains) require a schema 9 build. Prefer HTTPS with a trusted certificate for that IP or name. Approve HTTP only on a trusted isolated LAN because it exposes the key in transit. Enter the API key or token in the form, choose **Test connection**, select Lidarr's root folder and quality and metadata profiles or the music library, then **Save**. Choose **Finish setup**.
 
 Every signed-in member can browse each selected library. Review [provider scope](media-libraries.md), especially the Navidrome account, before sending one-use invitations from **People**. Media credentials do not grant Lidseerr login. The container needs no music or download mounts.
 
 ## Music services on a shared Docker network
 
-Lidseerr and the service must share a trusted user-defined Docker network. Each provider accepts exactly one lowercase service name or network alias. The three media library aliases require Lidseerr v0.1.2 or later.
+For the built-in names below, Lidseerr and the service must share a trusted user-defined Docker network. Each name is reserved for its matching provider. The three media library aliases require Lidseerr v0.1.2 or later.
 
 | Service | Hostname | HTTP example | HTTP port | HTTPS port |
 | --- | --- | --- | --- | --- |
@@ -47,9 +47,22 @@ networks:
     name: music-network
 ```
 
-Docker must return a single private IPv4 address on an attached network. Only trusted containers should join that network. A container that takes a service name could receive its credential. Lidseerr checks the address again for each request. If the Docker name fails, check that both containers share a network and that only one peer owns the name. Other service names and public DNS names are unsupported.
+Docker must return a single private IPv4 address on an attached network. Only trusted containers should join that network. A container that takes a service name could receive its credential. Lidseerr checks the address again for each request. If a built-in name fails, check that both containers share a network and that only one peer owns the name.
 
-To replace a saved IP, open the provider’s Settings tab or **Settings → Services** for Lidarr. Choose **Edit connection**, enter the new URL and supply a fresh credential. Test and save the library selection again. Changing the Lidarr URL changes the scope of existing requests and import holds. Review pending work before switching. Keep writes disabled until you have reviewed the new destination and approvals.
+## Custom hostnames and domains
+
+The v0.1.2 image above uses schema 8. Use a verified build with **schema 9** for the following options. All four providers accept custom names. Keep your existing DNS names if the Lidseerr container can resolve them.
+
+| Address pasted into Setup | What to check |
+| --- | --- |
+| `http://music-box` for Lidarr | A short name defaults to the service port, here 8686. Confirm the port and approve HTTP only on a trusted private network. |
+| `https://plex.home.arpa:32400` | The private DNS name must resolve to a single private IPv4 address. Keep public HTTPS approval off. |
+| `https://audio.example.org/jellyfin` | A full URL with a dotted hostname uses the web port by default, here 443. If DNS returns one private address inside your network, use private mode. |
+| `https://music.example.org` for Navidrome | If the name resolves publicly, verify the domain and select **Allow public HTTPS for music.example.org** before entering a credential. All IPv4 answers must be public. |
+
+Lidseerr queries the configured DNS servers for the exact name on each request. It does not expand search domains or consult `/etc/hosts` or multicast DNS. Check DNS from the container if a name only works on your workstation. For [operator settings](media-libraries.md#optional-operator-configuration), pass the matching public hostname separately in the service environment.
+
+To replace a saved address, open the provider’s Settings tab or **Settings → Services** for Lidarr. Choose **Edit connection**, enter the new URL and supply a fresh credential. Test and save the library selection again. Changing the Lidarr URL or switching between private and public access changes the scope of existing requests and import holds. Review pending work before switching. Keep writes disabled until you have reviewed the new destination and approvals.
 
 ## Access through a trusted proxy
 
@@ -91,6 +104,8 @@ For a blocked import, open **Delivery → Review import** or **Import Assistance
 
 For optional sign-in art, first save Lidarr in Settings. Then set `LIDARR_URL` to its exact base and `PUBLIC_BACKDROPS=random` and recreate the service. This exposes artwork from current and future artists before sign-in. Leave both unset for the bundled background.
 
+For a public HTTPS Lidarr connection, both features also require `LIDARR_PUBLIC_HTTPS_HOST` in the container environment to match the exact approved hostname, even for a URL saved in Settings. Leave it unset for private DNS. Neither public access approval nor artwork selection enables submissions.
+
 ## Back up before upgrades
 
 Stop the service and disable any automation that could restart it. Save the **whole** project volume, including SQLite sidecars and `managed-credentials/`, as one snapshot. Keys and subscription data are plaintext. Use encrypted storage, restrict access and record the image digest, Compose file, project name, operator settings and separate key files alongside it. Never run `docker compose down -v` on data you need.
@@ -110,11 +125,11 @@ If any command fails, stop and preserve the original volume. Rehearse [restore a
 
 ## Upgrade and rollback
 
-Verify the new release. Keep the original project name and volume, update the Compose file and image reference, and leave submissions disabled. Run `docker compose pull lidseerr` followed by `docker compose up -d --wait lidseerr`. Startup migrates an existing claimed database from schemas 1–7 to **schema 8**. Skip bootstrap on upgrades. Check sign-in, service health and outstanding requests before allowing delivery. If the service reports an empty database, stop and confirm the project and volume.
+Verify the new release. Keep the original project name and volume, update the Compose file and image reference, and leave submissions disabled. Run `docker compose pull lidseerr` followed by `docker compose up -d --wait lidseerr`. Skip bootstrap on upgrades. The v0.1.2 image uses schema 8. A [schema 9 build](storage.md#installation-and-upgrades) migrates schemas 1–8 on startup. Existing connections stay private and MusicBrainz search starts off. Check sign-in, service health and outstanding requests before allowing delivery. If the service reports an empty database, stop and confirm the project and volume.
 
 If startup or migration fails, stop the new service and retain the failed volume. Roll back with the **previous verified image and its matching pre-upgrade snapshot**. Never run older code against a migrated volume. Follow the recovery instructions for that version.
 
-## Restore a claimed schema 8 backup
+## Restore a claimed backup
 
 Keep network access isolated and automatic restarts off. Disable submissions, public backdrops and external webhook configuration. Use the matching verified build and a **new, unused** Compose project name so the existing volume stays untouched. Set `backup` to the absolute path of your trusted archive. Stop the original instance before changing over.
 

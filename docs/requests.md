@@ -5,9 +5,17 @@
 ## Request or follow music
 
 1. An administrator tests and saves the root folder, quality profile and metadata profile in [Setup → Lidarr](media-libraries.md). Plex, Jellyfin and Navidrome remain browse-only sources.
-2. In Discover, open a Lidarr album or EP. Check the artist, edition and file coverage. Choose **Request album** for missing music or **Request completion** for a partial import. Partial imports need staff investigation before another search. The request covers a MusicBrainz release group, so standard and deluxe editions can share one request. Lidarr selects the edition.
+2. In a schema 9 build, choose **Request music** in Discover or My Requests. This works even when a playback library is selected. **Find in catalog** on a playback library album pre-fills its title. Choose **Search Lidarr**, or explicitly choose **Search MusicBrainz** if enabled below. In v0.1.2 select Lidarr in Discover instead. Open the album or EP. Check the artist, edition and file coverage. Choose **Request album** for missing music or **Request completion** for a partial import. Partial imports need staff investigation before another search. The request covers a MusicBrainz release group, so standard and deluxe editions can share one request. Lidarr selects the edition.
 3. The server refreshes the identity and eligibility before charging the request. Imported albums, unsupported types, ambiguous metadata and failed verification cannot create a new request. If another member requested the group first, **Follow progress** is free. Concurrent requests share one active record and one charge.
 4. **My Requests** shows owned and followed requests, decision notes and a timestamped history. Refresh to see changes. Listeners cannot see other members’ identities. You can unfollow or withdraw your own pending request if nobody else follows it. These actions leave Lidarr unchanged.
+
+## Optional MusicBrainz search
+
+A recently signed-in administrator can open **Settings → Metadata Providers**, enable **MusicBrainz search**, confirm the disclosure and choose **Save Providers**. The artist and album enrichment options are independent. Enabling enrichment alone never sends member search text.
+
+Only the MusicBrainz search action sends a search term to musicbrainz.org. Selecting a MusicBrainz artist sends that artist ID to browse albums and EPs. Results include up to 25 artists and 25 release groups per search and up to 100 releases per artist view. Search results are cached in memory for one minute. The server uses a shared queue with at least one second between requests. An expired selection requires a fresh search after ten minutes.
+
+When a member opens a MusicBrainz album, Lidseerr checks the exact artist ID and release group in Lidarr. Ambiguous credits and conflicting matches cannot create requests. MusicBrainz cannot choose the submission destination, album title, monitored release or quality profile. Data sent to MusicBrainz includes no Lidarr credential, library path or local account name.
 
 ## Staff controls
 

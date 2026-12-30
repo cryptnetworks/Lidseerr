@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Open **Request music** from Discover or My Requests, including when a playback library is selected. Album details explain request restrictions and paused delivery.
+- Enable MusicBrainz search separately in Metadata Providers. Members choose when to search for artists and albums. Only an exact Lidarr artist and release-group match can enter the request flow.
+- Use custom hostnames and FQDNs for Lidarr, Plex, Jellyfin and Navidrome. DNS stays private by default. Public HTTPS requires approval for an exact domain. Recheck DNS and pin the address on every operation.
+- Schema 9 preserves existing connections and keeps both new permissions off. Back up the stopped data directory before upgrade. Roll back with the previous image and its matching backup.
+
 ## v0.1.2
 
 - Plex, Jellyfin and Navidrome now accept their own Docker service names in Setup, Settings and operator configuration. The short URLs are `http://plex`, `http://jellyfin` and `http://navidrome`. Each connection still needs its own HTTP approval.
