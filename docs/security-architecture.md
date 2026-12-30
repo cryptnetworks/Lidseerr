@@ -2,6 +2,16 @@
 
 **Accepted development baseline for v0.1.** This document records the intended boundaries and current implementation choices. See the [current implementation](../README.md) for tested behavior. This document also describes planned controls. In particular, managed key rotation, retention and deployment hardening are not complete. The first account requires direct loopback access. Service credentials stay outside SQLite.
 
+## Schema 10 development changes
+
+The accepted D1–D7 record below remains the v0.1 baseline. Review these changes before enabling optional services on a deployment.
+
+- Local accounts remain authoritative. Profile and layout data belongs to the member. Review and delegated actions use server-side grants, including after long-running provider reads. Permission changes revoke sessions and interrupt affected approvals. Preserve original actors, beneficiaries and transfer charges in the [request history](request-parity.md).
+- Shared [playback scans](media-libraries.md#scan-playback-libraries) store bounded catalog identifiers and album title digests. A player link identifies an album and server to the browser. Configure links only for destinations the audience may see. Revoking the share invalidates access. Scans do not collect listening history.
+- Account email extends D1 and D7 for consenting non-administrators. It trusts the SMTP operator and the verified mailbox. [Setup, limits and recovery](member-mail.md) describe one-use secrets, revocation, optional browser delivery and private recipient files. Administrators still require offline recovery.
+- Saved search text, issues, comments, block reasons, release watches and device names are private data. Keep sensitive information out of free text. Include the database and owner-only files in protected backups. Job retention does not remove active member content.
+- The optional update check sends a request to GitHub for the release version. It cannot install an update. Optional metadata, approved art and delivery each have separate boundaries. None grants a music provider authority to authenticate a member, change a target or bypass a review.
+
 ## What we protect
 
 Keep a listener's activity private, keep saved integration credentials out of responses and browser storage, and limit an approved request to one release group. An album match failure must never grant permission to move, replace or delete files.

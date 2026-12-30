@@ -4,8 +4,8 @@ Use a trusted Linux **amd64** or **arm64** host with a current Docker Engine (28
 
 ## Fresh installation
 
-1. Open the [v0.1.2 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.1.2) and [verify its image and release evidence](release-verification.md). If the release is unavailable or verification fails, stop. Use the previously verified build for an existing installation.
-2. Create a private directory, save the tagged [Compose file](../compose.yaml) there as `compose.yaml` and run the commands below from that directory. Keep the directory and Compose project name stable so future deployments find the same volume. The default image is `ghcr.io/cryptnetworks/lidseerr:v0.1.2`. To pin a verified digest, put `LIDSEERR_IMAGE=ghcr.io/cryptnetworks/lidseerr@sha256:…` in a private `.env`, replacing the ellipsis with the verified digest.
+1. Open the [v0.2.0 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.2.0) and [verify its image and release evidence](release-verification.md). If the release is unavailable or verification fails, stop. Use the previously verified build for an existing installation.
+2. Create a private directory, save the tagged [Compose file](../compose.yaml) there as `compose.yaml` and run the commands below from that directory. Keep the directory and Compose project name stable so future deployments find the same volume. The default image is `ghcr.io/cryptnetworks/lidseerr:v0.2.0`. To pin a verified digest, put `LIDSEERR_IMAGE=ghcr.io/cryptnetworks/lidseerr@sha256:…` in a private `.env`, replacing the ellipsis with the verified digest.
 3. In an interactive terminal, replace `operator` with your administrator username. Run each command only after the previous one succeeds.
 
 ```sh
@@ -18,7 +18,7 @@ docker compose ps
 Bootstrap creates the database and the first administrator. Type the same unique 15–256 character password twice at the hidden prompts. No setup token is involved. Keep the password out of arguments, environment variables and pipes. Wait for **Administrator created** before starting the service. A claimed database requires [recovery](#administrator-recovery) if you lose access.
 
 4. Open [http://127.0.0.1:5056](http://127.0.0.1:5056) on the host and sign in. For a remote server, first run `ssh -NT -L 127.0.0.1:5056:127.0.0.1:5056 user@server` from your workstation and open the same address there. Use the literal IPv4 address and port. Leave `PUBLIC_ORIGIN` unset for this first login.
-5. In **Setup**, connect Lidarr and optionally Plex, Jellyfin or Navidrome. Use a private IPv4 address reachable from the container or the [matching Docker service name](#music-services-on-a-shared-docker-network). [Custom hostnames and domains](#custom-hostnames-and-domains) require a schema 9 build. Prefer HTTPS with a trusted certificate for that IP or name. Approve HTTP only on a trusted isolated LAN because it exposes the key in transit. Enter the API key or token in the form, choose **Test connection**, select Lidarr's root folder and quality and metadata profiles or the music library, then **Save**. Choose **Finish setup**.
+5. In **Setup**, connect Lidarr and optionally Plex, Jellyfin or Navidrome. Use a private IPv4 address reachable from the container or the [matching Docker service name](#music-services-on-a-shared-docker-network). [Custom hostnames and domains](#custom-hostnames-and-domains) are also supported. Prefer HTTPS with a trusted certificate for that IP or name. Approve HTTP only on a trusted isolated LAN because it exposes the key in transit. Enter the API key or token in the form, choose **Test connection**, select Lidarr's root folder and quality and metadata profiles or the music library, then **Save**. Choose **Finish setup**.
 
 Every signed-in member can browse each selected library. Review [provider scope](media-libraries.md), especially the Navidrome account, before sending one-use invitations from **People**. Media credentials do not grant Lidseerr login. The container needs no music or download mounts.
 
@@ -51,7 +51,7 @@ Docker must return a single private IPv4 address on an attached network. Only tr
 
 ## Custom hostnames and domains
 
-The v0.1.2 image above uses schema 8. Use a verified build with **schema 9** for the following options. All four providers accept custom names. Keep your existing DNS names if the Lidseerr container can resolve them.
+All four providers accept custom names. Keep your existing DNS names if the Lidseerr container can resolve them.
 
 | Address pasted into Setup | What to check |
 | --- | --- |
@@ -125,7 +125,7 @@ If any command fails, stop and preserve the original volume. Rehearse [restore a
 
 ## Upgrade and rollback
 
-Verify the new release. Keep the original project name and volume, update the Compose file and image reference, and leave submissions disabled. Run `docker compose pull lidseerr` followed by `docker compose up -d --wait lidseerr`. Skip bootstrap on upgrades. The v0.1.2 image uses schema 8. A [schema 9 build](storage.md#installation-and-upgrades) migrates schemas 1–8 on startup. Existing connections stay private and MusicBrainz search starts off. Check sign-in, service health and outstanding requests before allowing delivery. If the service reports an empty database, stop and confirm the project and volume.
+Verify the new release. Keep the original project name and volume, update the Compose file and image reference, and leave submissions disabled. Run `docker compose pull lidseerr` followed by `docker compose up -d --wait lidseerr`. Skip bootstrap on upgrades. The [schema 10 migration](storage.md#installation-and-upgrades) supports schemas 1–9 on startup. Existing connections stay private and MusicBrainz search starts off. Check sign-in, service health and outstanding requests before allowing delivery. If the service reports an empty database, stop and confirm the project and volume.
 
 If startup or migration fails, stop the new service and retain the failed volume. Roll back with the **previous verified image and its matching pre-upgrade snapshot**. Never run older code against a migrated volume. Follow the recovery instructions for that version.
 

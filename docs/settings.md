@@ -17,15 +17,15 @@ The server owner controls [Lidarr submission](requests.md#operator-safeguards), 
 | Section | Behavior |
 | --- | --- |
 | General | Set the public application title and default Discover library. Hide Requested and Hide Available filter Lidarr home shelves using active requests and recent file checks. Artist pages and explicit searches still show all matches. Optional image caching keeps up to 16 protected cover images for five minutes. |
-| Users | Manage [members](administration.md), invitations, roles, automatic approval and rolling request limits. Media connections share a catalog. Local accounts authenticate separately. |
-| Services | Connect Lidarr and select album request defaults. |
-| Plex, Jellyfin, Navidrome | Configure one music source per provider. Navidrome shares the entire visible account library. |
+| Users | Manage [members](administration.md), invitations, roles, [access overrides, per-type approvals and rolling limits](request-parity.md). Media connections share a catalog. Local accounts authenticate separately. |
+| Services | Connect Lidarr and select album request defaults. Use My Requests to manage advanced delivery presets. |
+| Plex, Jellyfin, Navidrome | Configure one server per provider and select the shared Plex sections or Jellyfin libraries. Navidrome shares the entire visible account library. |
 | Network | Set the standard API timeout to 5–60 seconds. Large catalog and discography reads have separate deadlines. Optional DNS caching and minimum and maximum TTL apply to SMTP and HTTPS notification providers. Cache policy changes clear stored entries. Music services check DNS on every request to a hostname. |
 | Metadata Providers | Use Lidarr alone by default. Enable [MusicBrainz search](media-libraries.md#search-and-artist-identity) to let members explicitly send search terms from Discover. Separately enable artist or release group details to send those IDs on Lidarr album views. The test uses a public sample. Lidarr determines request identity and track coverage. Allow or disallow new EP and partial-album requests. |
-| Notifications | Set the hold delay, configure [staff channels](notifications.md), choose events and review delivery counts. A confirmed test sends a real message, including for a saved disabled channel. |
-| Jobs & Cache | Check active requests every 1–60 minutes and completed imports every 1–24 hours. Clear Discover feeds, thumbnail and notification DNS caches. The separate public artwork pool, artist index and request records stay intact. |
-| Logs | Filter sanitized [activity](audit.md) by category, person and request. |
-| About | Check application and schema versions, connected sources, notices and the link back to Setup. |
+| Notifications | Set the hold delay, configure [staff channels](notifications.md), choose events and review delivery counts. [Member email](member-mail.md) is a separate choice. A confirmed test sends a real message, including for a saved disabled channel. |
+| Jobs & Cache | Check active requests every 1–60 minutes and completed imports every 1–24 hours. [Scan playback libraries](media-libraries.md#scan-playback-libraries), schedule housekeeping, cancel a queued manual run and inspect or clear individual Discover, thumbnail and notification DNS caches. The separate public artwork pool, artist index and request records stay intact. |
+| Logs | Filter sanitized [activity](audit.md), pause updates, search by severity and export the redacted view. |
+| About | Check application and schema versions, connected sources, totals, time zone and release channel. An explicit update check contacts GitHub. Installation remains manual. |
 
 ## Boundaries
 

@@ -1,5 +1,7 @@
 # Notifications and staff alerts
 
+See [personal alerts](member-mail.md) for optional member email, device subscriptions and delivery history. The external channels below are shared staff destinations.
+
 ## Listener inbox
 
 Open **Notifications** to see the latest 100 updates for your requests and current follows. The unread count includes older updates. Mark one or all as read. Each notice shows the album, artist, event and time. Requester, follower and staff identities stay private.

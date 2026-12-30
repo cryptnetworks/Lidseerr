@@ -2,13 +2,15 @@
 
 **First release gate** — A listener with Plex selected can find an album missing from their library, identify the correct artist, request the album, and see its progress. A moderator can approve it on a phone. A stalled deluxe import goes to staff for review. The listener sees an accurate status throughout.
 
+**v0.2.0 work record** — See [delivery, tests and provider limits](parity-delivery.md) for each row. The status column below preserves the original comparison.
+
 ## Baseline and scope
 
 Compare the deployed v0.1.2 baseline with [Seerr v3.5.2](https://github.com/seerr-team/seerr/tree/18a90b4ed962cc56abc9087e305da5c18a3c7275). This inventory groups related controls into testable work items. It covers the [page inventory](https://github.com/seerr-team/seerr/tree/v3.5.2/src/pages), [API](https://github.com/seerr-team/seerr/blob/v3.5.2/seerr-api.yml), [Discover shelves](https://github.com/seerr-team/seerr/blob/v3.5.2/server/constants/discover.ts), [permission checks](https://github.com/seerr-team/seerr/blob/v3.5.2/server/lib/permissions.ts), [settings](https://github.com/seerr-team/seerr/tree/v3.5.2/src/components/Settings) and [feature overview](https://docs.seerr.dev/). Compare behavior, including denial and recovery, before counting a feature as complete.
 
 - **Partial** means an existing path needs work. **Missing** means the member or admin has no equivalent workflow. **Decision** flags a change in trust, data sharing, destructive behavior or operating model. Each row describes the remaining work and how to prove it. IDs below are proposed backlog keys, not GitHub issue numbers.
-- Milestones M10 onward are proposed. P0 unblocks requests, P1 makes everyday operation dependable, P2 adds breadth. Start with M10. M11 and M12 can proceed in parallel. M13 depends on stable identities and roles. M14 builds on M11–M13. M15 can proceed alongside earlier work.
-- **Current branch** addresses connections, opt-in MusicBrainz search, exact matching and request visibility. Treat these as pending release until verified on a deployed build. No production changes are implied by this plan.
+- The proposed order was M10 through M15. P0 unblocks requests, P1 makes everyday operation dependable, P2 adds breadth. Start with M10. M11 and M12 can proceed in parallel. M13 depends on stable identities and roles. M14 builds on M11–M13. M15 can proceed alongside earlier work.
+- The starting branch included connection validation, opt-in MusicBrainz search, exact matching and an initial request entry point. Deployment is independent of this plan.
 
 ### Backlog at a glance
 

@@ -2,7 +2,9 @@
 
 ## Installation and upgrades
 
-Run one Lidseerr process with its SQLite files on local storage. Use `pnpm init-db` once for a new installation. A missing database stops startup. Before upgrading from schemas 1–8, stop the application and back up the complete private data directory. Startup migrates the database to schema 9, preserving accounts, session digests, invitations, requests, holds and audit events. Review [event expiry](audit.md) before the first run.
+Run one Lidseerr process with its SQLite files on local storage. Use `pnpm init-db` once for a new installation. A missing database stops startup. Before upgrading from schemas 1–9, stop the application and back up the complete private data directory. Startup migrates the database to schema 10, preserving accounts, session digests, invitations, requests, holds and audit events. Review [event expiry](audit.md) before the first run.
+
+Schema 10 adds role defaults, per-member permissions, profile and layout preferences, request rules, edition guards, queue estimates, transfer history, watchlists, restrictions, issue threads, personal alerts, account email, job controls and per-library scan indexes. The migration preserves existing requests. It does not enable account email, media scans, new delivery targets or additional network permissions. Schema 10 requires this build or a later compatible one. Before rollback, restore both the old database and its matching credential files.
 
 Schema 9 adds `managed_connections.publicHost` for the exact approved public HTTPS domain and `metadata_settings.search` for optional MusicBrainz search. The migration leaves the domain empty and search disabled. Existing grants, private connections and artist and album metadata choices stay unchanged. To return to schema 8, restore the complete pre-upgrade snapshot with the previous build.
 
@@ -32,7 +34,7 @@ Run the [disposable backup and rollback rehearsal](restore-drill.md) before upgr
 
 ## Background jobs
 
-Hourly housekeeping removes expired sessions, expired user invitations and old completed housekeeping jobs. Housekeeping retries transient failures after 1, 2, 4 and 8 seconds, up to five attempts.
+Housekeeping runs hourly by default. Administrators can select 15, 30 or 60 minutes under **Settings → Jobs & Cache**. The `job_controls` row stores the cadence, next due time, most recent successful run and queued manual job. A pending manual run can be cancelled. Housekeeping removes expired sessions, expired user invitations and old completed housekeeping jobs. Housekeeping retries transient failures after 1, 2, 4 and 8 seconds, up to five attempts.
 
 Lidarr writes are off by default. Approved requests can still be checked against the library. **Enabling the submission worker can process previously queued approvals.** Offline [administrator recovery](authentication.md) moves queued and leased submission jobs to review.
 
