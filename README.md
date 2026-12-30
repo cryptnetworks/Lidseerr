@@ -10,13 +10,13 @@ See the [Seerr feature comparison and delivery plan](docs/seerr-parity.md) for m
 
 **Start a request** from the search bar or an album card. A green check marks a library listing or a verified import. Open the album for edition and playback details. Find an album in Lidarr or explicitly search MusicBrainz when enabled. Check the artist, edition and files. Request one album or review selected albums together. Follow existing requests without another charge.
 
-See the [workflow and permissions](docs/request-parity.md), [library scans and player links](docs/media-libraries.md), [watchlists and issues](docs/lists.md), [personal alerts and recovery](docs/member-mail.md) and [milestone evidence and limitations](docs/parity-delivery.md). Upgrading to v0.2.0 requires a [complete backup before schema 10](docs/storage.md).
+See the [workflow and permissions](docs/request-parity.md), [library scans and player links](docs/media-libraries.md), [watchlists and issues](docs/lists.md), [personal alerts and recovery](docs/member-mail.md) and [milestone evidence and limitations](docs/parity-delivery.md).
 
-**Development branch** — The redesigned catalog and [user imports](docs/provisioning.md) require schema 11. Back up the stopped data directory before upgrading. If more than one media server was active, [choose one in Settings](docs/platform.md). The installation instructions below refer to the tagged release.
+**Upgrading to v0.3.0** — The redesigned catalog and [user imports](docs/provisioning.md) require schema 11. [Back up the complete data directory](docs/storage.md) with Lidseerr stopped before upgrading. If more than one media server was active, [choose one in Settings](docs/platform.md).
 
 ## Install with Docker Compose
 
-For Linux amd64 or arm64, start with the [v0.2.0 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.2.0), [verify the image](docs/release-verification.md) and follow the [installation guide](docs/installation.md). If the release or evidence is missing, wait for a verified release. From the directory containing the tagged [compose.yaml](compose.yaml), run these commands for a **new** installation.
+For Linux amd64 or arm64, start with the [v0.3.0 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.3.0), [verify the image](docs/release-verification.md) and follow the [installation guide](docs/installation.md). If the release or evidence is missing, wait for a verified release. From the directory containing the tagged [compose.yaml](compose.yaml), run these commands for a **new** installation.
 
 ```sh
 docker compose pull lidseerr
@@ -67,7 +67,7 @@ Use only libraries intended for **every signed-in user**. Media connections do n
 
 | Variable | Purpose |
 | --- | --- |
-| LIDSEERR_IMAGE | Compose image override. Defaults to `ghcr.io/cryptnetworks/lidseerr:v0.2.0`. Pin the verified digest for repeatable deployments. |
+| LIDSEERR_IMAGE | Compose image override. Defaults to `ghcr.io/cryptnetworks/lidseerr:v0.3.0`. Pin the verified digest for repeatable deployments. |
 | LIDSEERR_DATA | Local persistent directory, default `~/.lidseerr` from source. Compose mounts its private volume at `/data`. |
 | LIDSEERR_BIND | Defaults to `127.0.0.1` from source. Compose uses `0.0.0.0` inside its private bridge only after terminal setup. |
 | PORT | Application port, default 5056. |

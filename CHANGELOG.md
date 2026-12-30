@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.0
 
 - Browse and request from a single catalog. Artist and release identifiers match library copies to Lidarr albums. The cards show library, file, import and request status.
 - Navigate with Seerr-style desktop and mobile menus, global search, separate Albums and Artists views, a profile menu and permission-aware queue counts.
