@@ -161,9 +161,6 @@
 .shell .music-card.artist img {
   border-radius: 50%;
 }
-.shell .card-action {
-  z-index: 1;
-}
 .shell .loading {
   padding-block: 0.25rem;
 }
@@ -277,16 +274,6 @@ html[dir='rtl'] .quick input {
 }
 .search-chip button {
   border-radius: 0;
-}
-.card-action.Imported {
-  background: #047857;
-}
-.card-action.Partial,
-.card-action.Pending {
-  background: #b45309;
-}
-.card-action.Approved {
-  background: #4338ca;
 }
 @media (min-width: 1024px) {
   html[dir='rtl'] .shell {

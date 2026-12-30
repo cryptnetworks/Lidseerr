@@ -6,6 +6,7 @@ import { preferences, registerPreferences } from './preferences.mts';
 import { registerProgress } from './progress.mts';
 import { registerNotifications, loadWebhook } from './notifications.mts';
 import { registerMemberMail } from './member-mail.mts';
+import { registerProvisioning } from './provision.mts';
 import { registerProfiles } from './profile.mts';
 import { registerAccess } from './access.mts';
 import { registerLists } from './lists.mts';
@@ -254,7 +255,8 @@ export async function application(
     },
   );
   app.get('/health', async () => ({ ok: !!db.prepare('SELECT 1').get() }));
-  const requireUser = accounts(app, db, endpoint.protocol === 'https:');
+  const setup = setupRegistry(db, lidarr, candidates, settings);
+  const requireUser = accounts(app, db, endpoint.protocol === 'https:', setup);
   const jobsReady = registerJobs(
     app,
     db,
@@ -269,7 +271,6 @@ export async function application(
     settings?.directory,
     () => preferences(db).cacheImages,
   );
-  const setup = setupRegistry(db, lidarr, candidates, settings);
   const discovery = registerDiscover(
     app,
     requireUser,
@@ -346,6 +347,7 @@ export async function application(
   );
   registerAccess(app, db, requireUser);
   registerProfiles(app, db, requireUser);
+  registerProvisioning(app, db, requireUser, setup);
   registerMemberMail(app, db, requireUser, settings?.directory, origin, dns);
   registerLibrarySync(app, db, requireUser, setup, discovery.removeLibrary);
   registerLists(app, db, requireUser, {
@@ -355,6 +357,7 @@ export async function application(
   });
   registerRequests(app, db, requireUser, {
     resolve: discovery.resolveAlbum,
+    requestCovers: discovery.requestCovers,
     read: (route, params) => {
       if (!lidarr) throw new ApiError(409, 'Connect Lidarr first.');
       return lidarr.read(route, params);

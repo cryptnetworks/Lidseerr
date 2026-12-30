@@ -283,7 +283,7 @@ async function fixture(
   };
 }
 
-test('all four services activate only after saving, without credentials in API, logs or SQLite, and reload from private storage', async (t) => {
+test('Lidarr and one playback service activate after saving, preserving dormant credentials privately across restarts', async (t) => {
   const { stage, status, health, call, settings, restart, calls } =
     await fixture(t);
   assert.deepEqual(await call('libraries'), []);
@@ -320,12 +320,32 @@ test('all four services activate only after saving, without credentials in API, 
     const staged = await stage(source);
     assert.ok(!(await call('libraries')).includes(source));
     assert.deepEqual(settings(), prior);
-    await call('setup/save', staged);
+    const switchTo = source === 'Navidrome' || source === 'Jellyfin';
+    await call(
+      'setup/save',
+      switchTo
+        ? { ...staged, activate: source, share: staged.library }
+        : staged,
+    );
     await verify(source);
   }
   assert.ok(settings().length > 0);
   await restart();
-  for (const source of sources) await verify(source);
+  await verify('Lidarr');
+  await verify('Navidrome');
+  for (const source of ['Jellyfin', 'Plex'] as const) {
+    const row = (await status()).services.find((s) => s.name === source)!;
+    assert.ok(row.connection?.managed);
+    assert.equal(row.active, false);
+    const before = calls.length;
+    await call(
+      'integrations/test',
+      { source, revision: String((await status()).revision) },
+      400,
+    );
+    await call('discover', { source, query: '', artist: '' }, 400);
+    assert.equal(calls.length, before);
+  }
 });
 
 test('only Lidarr accepts its Docker alias and reloads the canonical destination after restart', async (t) => {
@@ -740,10 +760,11 @@ test('pinned music sections and Lidarr writers remain operator-controlled', asyn
     initial.services.find((s) => s.name === 'Jellyfin')!.connection?.managed,
     false,
   );
-  await call(
-    'setup/save',
-    await stage('Jellyfin', { key: key('replacement') }),
-  );
+  await call('setup/save', {
+    ...(await stage('Jellyfin', { key: key('replacement') })),
+    activate: 'Jellyfin',
+    share: music.Jellyfin,
+  });
   await health('Jellyfin', key('replacement'));
   await restart();
   await health('Jellyfin', key('replacement'));
@@ -797,10 +818,10 @@ test('disconnect clears cached shelves, artwork and pending checks, then accepts
   assert.deepEqual(settings(), retained);
   assert.deepEqual(await call('libraries'), ['Lidarr']);
   const healthAfter: HealthStatus = await call('integrations');
-  const removed = healthAfter.services.find((row) => row.name === source)!;
-  assert.equal(removed.active, false);
-  assert.equal(removed.catalog, undefined);
-  assert.equal(removed.checked, undefined);
+  assert.deepEqual(
+    healthAfter.services.map((row) => row.name),
+    ['Lidarr'],
+  );
   await call('discover', query, 400);
   await call(album.art.slice('/api/v1/'.length), undefined, 404);
   await call('setup/save', old, 409);
@@ -861,10 +882,14 @@ test('disconnect suppresses the original environment connection across restarts 
   await remove();
 });
 
-test('administrator preferences control branding, initial Discover source and disconnect fallback', async (t) => {
+test('administrator preferences retain branding and cannot reactivate another server on disconnect', async (t) => {
   const { call, status, stage, restart } = await fixture(t);
-  for (const name of ['Plex', 'Navidrome'] as const)
-    await call('setup/save', await stage(name));
+  await call('setup/save', await stage('Plex'));
+  await call('setup/save', {
+    ...(await stage('Navidrome')),
+    activate: 'Navidrome',
+    share: music.Navidrome,
+  });
   const value = await call('preferences');
   const next = {
     ...value.preferences,
@@ -880,7 +905,7 @@ test('administrator preferences control branding, initial Discover source and di
   await call('preferences', fields);
   await restart();
   assert.equal((await call('session')).title, 'New Music');
-  assert.deepEqual(await call('libraries'), ['Navidrome', 'Plex']);
+  assert.deepEqual(await call('libraries'), ['Navidrome']);
   assert.equal(
     (await call('discover', { query: '', source: '', artist: '' })).source,
     'Navidrome',
@@ -892,5 +917,11 @@ test('administrator preferences control branding, initial Discover source and di
   const fallback = (await call('preferences')).preferences;
   assert.equal(fallback.defaultSource, '');
   assert.equal(fallback.revision, next.revision + 2);
-  assert.deepEqual(await call('libraries'), ['Plex']);
+  assert.deepEqual(await call('libraries'), []);
+  await restart();
+  assert.deepEqual(await call('libraries'), []);
+  assert.ok(
+    (await status()).services.find((s) => s.name === 'Plex')?.connection
+      ?.managed,
+  );
 });

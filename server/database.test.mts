@@ -1,4 +1,4 @@
-import { removeParity } from '../tools/schema-fixture.mts';
+import { removeParity, removeProvider } from '../tools/schema-fixture.mts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,6 +8,43 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { firstAdminPending, migrate } from './database.mts';
 
+test('v0.2.0 upgrades once and keeps accounts, invitations and saved library choices', (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  migrate(db, true);
+  db.exec(
+    removeProvider +
+      `PRAGMA user_version=10;
+ INSERT INTO users VALUES(1,'listener','hash','listener',1);
+ INSERT INTO invitations VALUES(3,'invite-digest',9999999999999,1);
+ INSERT INTO connections VALUES('Navidrome','scope','1.0.0','music','Music',42);`,
+  );
+  migrate(db);
+  migrate(db);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 11);
+  assert.equal(
+    db.prepare('SELECT username FROM users WHERE id=1').get()?.username,
+    'listener',
+  );
+  assert.equal(
+    db.prepare('SELECT hash FROM invitations WHERE id=3').get()?.hash,
+    'invite-digest',
+  );
+  assert.equal(
+    db.prepare("SELECT library FROM connections WHERE source='Navidrome'").get()
+      ?.library,
+    'music',
+  );
+  assert.equal(
+    db.prepare('SELECT revision FROM playback_platform').get()?.revision,
+    0,
+  );
+  assert.equal(
+    db.prepare('SELECT COUNT(*) n FROM provision_claims').get()?.n,
+    0,
+  );
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+});
 test('initialize from standalone data, preserve source and never overwrite a shared database', (t) => {
   const temp = mkdtempSync(join(tmpdir(), 'lidseerr-db-'));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
@@ -92,7 +129,7 @@ test('version 1 upgrades preserve accounts and active sessions, and fail atomica
   db.exec('DROP TABLE jobs');
   migrate(db);
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 10);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 11);
   assert.equal(
     db
       .prepare(
@@ -150,7 +187,7 @@ test('v3 upgrades preserve configuration and never implicitly grant automatic ap
   );
   db.exec('DROP TABLE submission_steps');
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 10);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 11);
   assert.equal(db.prepare('SELECT * FROM auto_approval').get(), undefined);
   assert.equal(
     db.prepare('SELECT weeklyLimit FROM settings WHERE setupComplete=1').get()
@@ -186,7 +223,7 @@ test('v4 upgrades retain submitted work and private holds and roll back on a sch
   );
   db.exec('DROP TABLE notification_inbox');
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 10);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 11);
   assert.equal(db.prepare('SELECT key FROM holds').get()?.key, 'key');
   assert.equal(
     db.prepare('SELECT processing FROM requests').get()?.processing,
@@ -214,7 +251,7 @@ test('v5 administration upgrade is atomic and retains access, service settings a
   db.exec('DROP TABLE service_health');
   migrate(db);
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 10);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 11);
   for (const table of [
     'auto_approval',
     'invitations',
@@ -286,7 +323,7 @@ test('v7 connection upgrade is atomic and preserves the original administrator a
   assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 7);
   db.exec('DROP TABLE managed_connections');
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 10);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 11);
   assert.equal(firstAdminPending(db), false);
   assert.equal(db.prepare('SELECT revision FROM settings').get()?.revision, 17);
   assert.equal(

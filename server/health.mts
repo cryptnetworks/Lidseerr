@@ -1,4 +1,4 @@
-import { revokeLibrarySync } from './library-sync.mts';
+import { setPlatform } from './platform.mts';
 import { jobCounts } from './jobs.mts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -81,7 +81,7 @@ export function registerHealth(
   replaceLibrary: (library: Library) => void,
 ) {
   function snapshot(admin: boolean): HealthStatus {
-    const { revision, services } = setup.status();
+    const { revision, services, platform } = setup.status();
     const deliveries = db
       .prepare(
         `SELECT count(*) FILTER(WHERE state IN ('queued','sending')) AS pending,
@@ -100,8 +100,9 @@ export function registerHealth(
       jobs: jobCounts(db),
       deliveries,
       progress,
-      services: services.map(
-        ({ name, active, configured, verified, connection }) => {
+      services: services
+        .filter((s) => s.name === 'Lidarr' || s.name === platform?.source)
+        .map(({ name, active, configured, verified, connection }) => {
           const health = db
             .prepare(
               'SELECT version,checked,healthy FROM service_health WHERE source=? AND scope=?',
@@ -121,8 +122,7 @@ export function registerHealth(
               ? { slot: credentials?.current ?? 'A', alternate: !!credentials }
               : {}),
           };
-        },
-      ),
+        }),
     };
   }
   const route = '/api/v1/integrations';
@@ -166,7 +166,11 @@ export function registerHealth(
           : body(req, 'source', 'revision');
         const state = setup.status();
         const service = state.services.find((s) => s.name === input.source);
-        if (!service?.configured)
+        if (
+          !service?.configured ||
+          (service.name !== 'Lidarr' &&
+            (!service.active || state.platform?.source !== service.name))
+        )
           throw new ApiError(400, 'Select a configured service.');
         const name = service.name;
         const scope = setup.scope(name)!;
@@ -220,7 +224,7 @@ export function registerHealth(
               throw stale();
             if (staged) {
               if (!staged.unchanged()) throw Error();
-              revokeLibrarySync(db, name);
+              if (name !== 'Lidarr') setPlatform(db, name);
               if (
                 name === 'Lidarr' &&
                 db

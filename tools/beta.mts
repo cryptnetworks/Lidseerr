@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
+import { mediaScanner } from '../server/catalog-scan.mts';
 import { migrate } from '../server/database.mts';
 import { application } from '../server/server.mts';
 import { rows } from '../server/media.mts';
@@ -143,30 +144,70 @@ export async function beta(listen = false, playback = false) {
         write,
       },
       '',
+      [],
       playback
-        ? (['Plex', 'Jellyfin', 'Navidrome'] as const).map((name) => ({
-            name,
-            browse: async (query: string) =>
-              query
-                ? []
-                : [
-                    {
-                      title: 'Recently Added',
-                      items: [
+        ? [
+            {
+              name: 'Plex',
+              defaultId: '1',
+              scope: 'fixture',
+              inspect: async () => ({
+                version: '1.0.0',
+                libraries: [{ id: '1', name: 'Music' }],
+              }),
+              scanner: mediaScanner(
+                'Plex',
+                async () => {
+                  throw Error('No scans in preview');
+                },
+                async () => ({
+                  server: 'fixture',
+                  libraries: [{ id: '1', name: 'Music' }],
+                }),
+                'fixture',
+              ),
+              directory: async () =>
+                ['Alice', 'Joseph', 'Sam', 'Taylor'].map((name, i) => ({
+                  id: String(i + 1),
+                  name,
+                })),
+              connect: () => ({
+                name: 'Plex',
+                browse: async (query: string) =>
+                  query
+                    ? []
+                    : [
                         {
-                          kind: 'album' as const,
-                          id: 'sample',
-                          title: 'Winter Sky',
-                          artist: 'Soft Focus',
-                          year: 2020,
+                          title: 'Recently Added',
+                          items: [
+                            {
+                              kind: 'album' as const,
+                              id: 'sample',
+                              title: 'Library Session',
+                              artist: 'Soft Focus',
+                              year: 2018,
+                            },
+                            ...[15, 13].map((n) => ({
+                              kind: 'album' as const,
+                              id: String(n),
+                              title: n === 15 ? 'Morning Light' : 'Mirror Lake',
+                              artist: n === 15 ? 'Blue Glass' : 'Ash & Elm',
+                              mbid:
+                                n.toString(16).padStart(8, '0') +
+                                '-a58e-42a7-b26e-148c2152e372',
+                              artistMbid:
+                                (n - 9).toString(16).padStart(8, '0') +
+                                '-a58e-42a7-b26e-148c2152e372',
+                            })),
+                          ],
                         },
                       ],
-                    },
-                  ],
-            image: async () => {
-              throw Error('No artwork for this fixture.');
+                image: async () => {
+                  throw Error('No artwork for this fixture.');
+                },
+              }),
             },
-          }))
+          ]
         : [],
     );
     app.get(

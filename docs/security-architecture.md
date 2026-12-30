@@ -2,6 +2,12 @@
 
 **Accepted development baseline for v0.1.** This document records the intended boundaries and current implementation choices. See the [current implementation](../README.md) for tested behavior. This document also describes planned controls. In particular, managed key rotation, retention and deployment hardening are not complete. The first account requires direct loopback access. Service credentials stay outside SQLite.
 
+## Schema 11 development changes
+
+The single active [playback server](platform.md) also supplies the [user directory](provisioning.md). Import is a recent-admin action. Each selected listener claims a private, single-use invitation with a local password. Verify the person before handing over the code. The directory does not grant staff rights, replace account authentication or disable previously activated members on removal. An operator must disable those members separately. Live claims recheck provider identity. Navidrome exports rely on administrator review. Changing the active connection invalidates pending imported invitations.
+
+Catalog search sends the submitted query to Lidarr and the selected playback library. Only an explicit MusicBrainz search contacts MusicBrainz for search. [Listing badges](catalog.md) do not bypass the server’s identity, permission, edition, file or delivery checks.
+
 ## Schema 10 development changes
 
 The accepted D1–D7 record below remains the v0.1 baseline. Review these changes before enabling optional services on a deployment.

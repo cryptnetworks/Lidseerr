@@ -159,7 +159,14 @@ import { createAccess } from './access.mts';
 import { createLibrarySync } from './library-sync.mts';
 import { createLists } from './lists.mts';
 import { createRequestExtensions } from './request-extensions.mts';
-export const currentSchema = 10;
+import { createProvisioning } from './provision.mts';
+import { createPlatform } from './platform.mts';
+export const currentSchema = 11;
+function upgradeEleven(db: DatabaseSync) {
+  createPlatform(db);
+  createProvisioning(db);
+  db.exec('PRAGMA user_version=11');
+}
 function upgradeTen(db: DatabaseSync) {
   createAccess(db);
   createJobControls(db);
@@ -168,7 +175,7 @@ function upgradeTen(db: DatabaseSync) {
   createLists(db);
   createMemberMail(db);
   createLibrarySync(db);
-  db.exec('PRAGMA user_version=10');
+  upgradeEleven(db);
 }
 
 function upgradeSearchAndConnections(db: DatabaseSync) {
@@ -185,6 +192,7 @@ export function migrate(db: DatabaseSync, initialize = false) {
   transaction(db, () => {
     const version = db.prepare('PRAGMA user_version').get()?.user_version;
     if (version === currentSchema) return;
+    if (version === 10) return upgradeEleven(db);
     if (version === 9) return upgradeTen(db);
     if (version === 7) createManagedConnections(db);
     if (version === 7 || version === 8) return upgradeSearchAndConnections(db);

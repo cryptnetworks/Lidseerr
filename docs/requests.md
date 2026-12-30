@@ -7,9 +7,9 @@ See [advanced delivery, batch review and edition safeguards](request-parity.md) 
 ## Request or follow music
 
 1. An administrator tests and saves the root folder, quality profile and metadata profile in [Setup → Lidarr](media-libraries.md). Plex, Jellyfin and Navidrome remain browse-only sources.
-2. Choose **Request music** in Discover or My Requests. This works even when a playback library is selected. **Find in catalog** on a playback library album pre-fills its title. Choose **Search Lidarr**, or explicitly choose **Search MusicBrainz** if enabled below. In v0.1.2 select Lidarr in Discover instead. Open the album or EP. Check the artist, edition and file coverage. Choose **Request album** for missing music or **Request completion** for a partial import. Partial imports need staff investigation before another search. The request covers a MusicBrainz release group, so standard and deluxe editions can share one request. Lidarr selects the edition.
+2. Use **Search music** or browse Discover, Albums and Artists. The [badges](catalog.md) show which music is in the library. Choose **Search MusicBrainz** to run an additional search if enabled. Open the album or EP. Check the artist, edition and file coverage. Choose **Request album** for missing music or **Request completion** for a partial import. Partial imports need staff investigation before another search. The request covers a MusicBrainz release group, so standard and deluxe editions can share one request. Lidarr selects the edition.
 3. The server refreshes the identity and eligibility before charging the request. Imported albums, unsupported types, ambiguous metadata and failed verification cannot create a new request. If another member requested the group first, **Follow progress** is free. Concurrent requests share one active record and one charge.
-4. **My Requests** shows owned and followed requests, decision notes and a timestamped history. Refresh to see changes. Listeners cannot see other members’ identities. You can unfollow or withdraw your own pending request if nobody else follows it. These actions leave Lidarr unchanged.
+4. **Requests → My Requests** shows owned and followed requests, decision notes and a timestamped history. Refresh to see changes. Listeners cannot see other members’ identities. You can unfollow or withdraw your own pending request if nobody else follows it. These actions leave Lidarr unchanged.
 
 ## Optional MusicBrainz search
 
@@ -56,7 +56,7 @@ The worker records intent before each write. On interruption it reconciles expir
 
 ## Progress checks
 
-**My Requests** shows the decision, processing state, current library coverage and last successful observation separately. An empty search can leave a request waiting for files. Downloading requires a matching active queue item. A completed download can still be processing or waiting for [Import Assistance](import-assistance.md). Listeners see **Import under review** for a matching hold.
+**Requests → My Requests** shows the decision, processing state, current library coverage and last successful observation separately. An empty search can leave a request waiting for files. Downloading requires a matching active queue item. A completed download can still be processing or waiting for [Import Assistance](import-assistance.md). Listeners see **Import under review** for a matching hold.
 
 With a verified Lidarr setup, the server checks up to five due approved requests per ten-second poll. Active checks are due after one minute and completed requests after six hours. A backlog or slow upstream can delay either. Automatic checks still run with submission disabled. A manual import can satisfy an approved request without a search. Once a completed request loses files, the original decision and completion remain in history. The listener can request the missing music again in Discover. No automatic reacquisition occurs.
 

@@ -1,6 +1,7 @@
+// Adapted from Seerr SettingsLayout and SettingsTabs. See docs/platform.md.
 import { Installation, JobControls } from './Operations.tsx';
 import { LibrarySync } from './LibrarySync.tsx';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowTopRightOnSquareIcon,
   TrashIcon,
@@ -11,6 +12,7 @@ import type {
   Session,
   Source,
   SystemSettings,
+  SetupStatus,
 } from '../shared/contracts.mts';
 import { Button } from './components/Controls.tsx';
 import { request } from './api.mts';
@@ -26,18 +28,99 @@ import './settings.css';
 const tabs = [
   'General',
   'Users',
-  'Plex',
-  'Jellyfin',
-  'Navidrome',
+  'Media Server',
   'Services',
   'Network',
   'Metadata Providers',
   'Notifications',
-  'Jobs & Cache',
   'Logs',
+  'Jobs & Cache',
   'About',
 ] as const;
 type Tab = (typeof tabs)[number];
+
+const routes: Record<Tab, string> = {
+  General: 'main',
+  Users: 'users',
+  'Media Server': 'media',
+  Services: 'services',
+  Network: 'network',
+  'Metadata Providers': 'metadata',
+  Notifications: 'notifications',
+  Logs: 'logs',
+  'Jobs & Cache': 'jobs',
+  About: 'about',
+};
+
+function currentTab(initialSource?: Source): Tab {
+  const [, page] = location.hash.split('/');
+  return (
+    tabs.find((t) => routes[t] === page) ??
+    (initialSource === 'Lidarr'
+      ? 'Services'
+      : initialSource
+        ? 'Media Server'
+        : 'General')
+  );
+}
+
+function SettingsTabs({
+  tab,
+  server,
+  conflict,
+}: {
+  tab: Tab;
+  server?: string;
+  conflict: boolean;
+}) {
+  const current = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const parent = current.current?.parentElement;
+    if (!parent || !current.current) return;
+    const box = current.current.getBoundingClientRect();
+    const bounds = parent.getBoundingClientRect();
+    if (box.left < bounds.left || box.right > bounds.right)
+      current.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tab, server]);
+  const name = (section: Tab) =>
+    section === 'Media Server' && server ? server : section;
+  return (
+    <>
+      <nav className="settings-tabs" aria-label="Settings sections">
+        {tabs.map((t) => (
+          <a
+            key={t}
+            href={'#settings/' + routes[t]}
+            ref={t === tab ? current : undefined}
+            aria-current={tab === t ? 'page' : undefined}
+          >
+            {name(t)}
+            {conflict && t === 'Media Server' && (
+              <span className="platform-needed" aria-hidden="true">
+                !
+              </span>
+            )}
+          </a>
+        ))}
+      </nav>
+      <select
+        className="settings-select"
+        aria-label="Settings section"
+        value={routes[tab]}
+        onChange={(e) => {
+          location.hash = '#settings/' + e.target.value;
+        }}
+      >
+        {tabs.map((t) => (
+          <option key={t} value={routes[t]}>
+            {name(t)}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
+
 type Props = {
   session: Session;
   initialSource?: Source;
@@ -50,39 +133,47 @@ type Props = {
 function Row({
   name,
   help,
+  field,
   children,
 }: {
   name: string;
   help?: string;
+  field?: string;
   children: ReactNode;
 }) {
   return (
     <div className="setting-row">
       <div>
-        <strong>{name}</strong>
-        {help && <p>{help}</p>}
+        {field ? (
+          <label htmlFor={field}>{name}</label>
+        ) : (
+          <strong>{name}</strong>
+        )}
+        {help && <p id={field && field + '-tip'}>{help}</p>}
       </div>
       <div>{children}</div>
     </div>
   );
 }
 function Toggle({
+  field,
   name,
   help,
   checked,
   set,
 }: {
+  field: string;
   name: string;
   help: string;
   checked: boolean;
   set: (b: boolean) => void;
 }) {
   return (
-    <Row name={name} help={help}>
+    <Row name={name} help={help} field={field}>
       <input
+        id={field}
         type="checkbox"
-        role="switch"
-        aria-label={name}
+        aria-describedby={field + '-tip'}
         checked={checked}
         onChange={(e) => set(e.target.checked)}
       />
@@ -113,6 +204,7 @@ function Form({
     help: string,
   ) => (
     <Toggle
+      field={key}
       name={name}
       help={help}
       checked={p[key]}
@@ -131,9 +223,10 @@ function Form({
     min: number,
     max: number,
   ) => (
-    <Row name={name} help={help}>
+    <Row name={name} help={help} field={key}>
       <input
-        aria-label={name}
+        id={key}
+        aria-describedby={key + '-tip'}
         type="number"
         step={1}
         min={min}
@@ -157,11 +250,13 @@ function Form({
           <>
             <h2>General Settings</h2>
             <Row
+              field="applicationTitle"
               name="Application Title"
               help="Shown in the sidebar, browser tab and sign-in screen."
             >
               <input
-                aria-label="Application Title"
+                id="applicationTitle"
+                aria-describedby="applicationTitle-tip"
                 maxLength={40}
                 value={p.title}
                 required
@@ -169,46 +264,27 @@ function Form({
               />
             </Row>
             <Row
+              field="applicationUrl"
               name="Application URL"
               help="The server owner sets the trusted origin with PUBLIC_ORIGIN."
             >
               <input
-                aria-label="Application URL"
+                id="applicationUrl"
+                aria-describedby="applicationUrl-tip"
                 readOnly
                 value={data.origin}
               />
             </Row>
             <h2>Discover</h2>
-            <Row
-              name="Default Music Library"
-              help="Choose the first source shown when opening Discover."
-            >
-              <select
-                aria-label="Default Music Library"
-                value={p.defaultSource}
-                onChange={(e) =>
-                  set({
-                    ...p,
-                    defaultSource: e.target
-                      .value as Preferences['defaultSource'],
-                  })
-                }
-              >
-                <option value="">Automatic</option>
-                {data.sources.map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </Row>
             {toggle(
               'hideAvailable',
               'Hide Available',
-              'Hide recently verified imports on the Lidarr home shelves.',
+              'Hide available albums from Discover. Searches still show all matches.',
             )}
             {toggle(
               'hideRequested',
               'Hide Requested',
-              'Hide albums with an active request on the Lidarr home shelves. Searches still show all matches.',
+              'Hide albums with an active request from Discover. Searches still show all matches.',
             )}
             {toggle(
               'cacheImages',
@@ -341,11 +417,14 @@ function Options({
       ]),
     );
     void change(async () => {
-      const next = await request<SystemSettings>(
-        'preferences',
-        session,
-        fields,
-      );
+      const next = await request<SystemSettings>('preferences', session, {
+        ...fields,
+        // Keep a valid legacy API preference when editing unrelated settings.
+        defaultSource:
+          p.defaultSource && data?.sources.includes(p.defaultSource)
+            ? p.defaultSource
+            : '',
+      });
       onTitle(next.preferences.title);
       return next;
     }, 'Settings saved.');
@@ -453,46 +532,39 @@ function Options({
 }
 export function Settings(props: Props) {
   const { session, initialSource, openPeople, accountsChanged } = props;
-  const [tab, choose] = useState<Tab>(
-    initialSource === 'Lidarr' ? 'Services' : (initialSource ?? 'General'),
+  const [tab, choose] = useState<Tab>(() => currentTab(initialSource));
+  useEffect(() => {
+    const restore = () => choose(currentTab(initialSource));
+    window.addEventListener('hashchange', restore);
+    return () => window.removeEventListener('hashchange', restore);
+  }, [initialSource]);
+  const { data: setup, reload: refreshPlatform } = usePanel<SetupStatus>(
+    session,
+    'setup',
   );
   return (
     <div className="settings-page">
       <h1>Settings</h1>
-      <div
-        className="settings-tabs"
-        role="group"
-        aria-label="Settings sections"
-      >
-        {tabs.map((name) => (
-          <Button
-            key={name}
-            aria-pressed={tab === name}
-            onClick={() => choose(name)}
-          >
-            {name}
-          </Button>
-        ))}
-      </div>
-      <select
-        className="settings-select"
-        aria-label="Settings section"
-        value={tab}
-        onChange={(e) => choose(e.target.value as Tab)}
-      >
-        {tabs.map((t) => (
-          <option key={t}>{t}</option>
-        ))}
-      </select>
+      <SettingsTabs
+        tab={tab}
+        server={setup?.platform?.source}
+        conflict={!!setup?.platform?.conflict}
+      />
+      {setup?.platform?.conflict && tab !== 'Media Server' && (
+        <p className="platform-reminder">
+          Music library access and user imports are paused.{' '}
+          <a href="#settings/media">Choose a media server</a>
+        </p>
+      )}
       <div className="settings-body" key={tab}>
         {tab === 'Users' ? (
           <>
             <h2>User Settings</h2>
             <Row
               name="Local Sign-In"
-              help="Members join by invitation. Invite listeners or moderators and manage access, automatic approval and individual request limits."
+              help="Import users from your media server or invite listeners directly. Manage access, automatic approval and individual request limits."
             >
-              <Button onClick={openPeople}>Manage People</Button>
+              <Button onClick={openPeople}>Manage Users</Button>
             </Row>
             <RequestPolicyPanel
               session={session}
@@ -506,8 +578,13 @@ export function Settings(props: Props) {
           </>
         ) : tab === 'Logs' ? (
           <Activity session={session} />
-        ) : tab === 'Plex' || tab === 'Jellyfin' || tab === 'Navidrome' ? (
-          <Setup session={session} panel={tab} />
+        ) : tab === 'Media Server' ? (
+          <Setup
+            session={session}
+            panel={tab}
+            initialSource={initialSource}
+            onPlatformChanged={refreshPlatform}
+          />
         ) : (
           <>
             {tab === 'Metadata Providers' && <Metadata session={session} />}

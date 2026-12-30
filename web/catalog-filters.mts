@@ -26,11 +26,28 @@ export function values(item: Music, key: Facet): string[] {
         ]
       : [];
   const field = item[key];
-  if (key === 'availability' && !field) return ['Unchecked'];
+  if (key === 'availability')
+    return [
+      ...(item.library ? ['In library'] : []),
+      ...(item.availability
+        ? [item.availability]
+        : item.library
+          ? []
+          : ['Unchecked']),
+    ];
   return Array.isArray(field) ? field : field ? [String(field)] : [];
 }
 export const unique = (items: Music[]) => [
-  ...new Map(items.map((i) => [i.kind + '-' + (i.mbid || i.id), i])).values(),
+  ...new Map(
+    items.map((i) => [
+      [
+        i.kind,
+        i.mbid ? (i.artistMbid ?? '') : (i.source ?? ''),
+        i.mbid || i.id,
+      ].join('-'),
+      i,
+    ]),
+  ).values(),
 ];
 export function refine(
   shelves: Shelf[],

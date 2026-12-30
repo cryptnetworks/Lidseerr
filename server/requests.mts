@@ -41,6 +41,7 @@ import { enqueue } from './jobs.mts';
 
 type Destination = { scope: string; revision: number };
 type Services = {
+  requestCovers?: () => Map<string, string>;
   resolve(input: Record<string, string>): Music;
   verify(item: Music): Promise<AlbumStatus>;
   config(): Destination | undefined;
@@ -420,7 +421,13 @@ export function registerRequests(
       },
     );
 
-  registerRequestSearch(app, db, authorize, services.enabled);
+  registerRequestSearch(
+    app,
+    db,
+    authorize,
+    services.enabled,
+    services.requestCovers,
+  );
   registerPresets(app, db, services, authorize);
 
   app.post(path + '/withdraw', async (req) =>

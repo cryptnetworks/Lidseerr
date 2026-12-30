@@ -225,6 +225,17 @@ async function fixture(t: TestContext) {
   };
 }
 
+test('navigation only discloses authorized queue counts and personal quota', async (t) => {
+  const { send, rule } = await fixture(t);
+  await send(1, 'create', create(1));
+  const listener = await send(1, '/navigation');
+  assert.deepEqual(Object.keys(listener), ['quota']);
+  assert.equal((await send(3, '/navigation')).pending, 1);
+  assert.equal((await send(4, '/navigation')).issues, 0);
+  rule('1', 'request', 0);
+  assert.deepEqual(await send(1, '/navigation'), {});
+  await send(0, '/navigation', undefined, 401);
+});
 test('recent shelf, deep links and filters share the requester and follower privacy boundary', async (t) => {
   const { send, rule } = await fixture(t);
   await send(1, 'create', create(1));
@@ -242,6 +253,8 @@ test('recent shelf, deep links and filters share the requester and follower priv
     const shelf = await send(id, 'shelf');
     const mine = await send(id, 'query', { ...filters, view: 'mine', id: '1' });
     assert.equal(shelf.recent[0].id, 1);
+    assert.equal(shelf.recent[0].group, album(1).group);
+    assert.equal(mine.items[0].artistMbid, artist);
     assert.equal(mine.items[0].relation, id === 1 ? 'owner' : 'following');
     assert.doesNotMatch(
       JSON.stringify([shelf, mine]),

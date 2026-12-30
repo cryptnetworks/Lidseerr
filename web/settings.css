@@ -12,66 +12,84 @@
   max-width: 1280px;
   margin: auto;
 }
+/* Adapted from Seerr Common/SettingsTabs. */
 .settings-tabs {
   display: flex;
-  gap: 4px 20px;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--line);
-  margin: 20px 0 32px;
+  gap: 2rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-bottom: 1px solid #4b5563;
+  margin: 1.5rem 0 2.5rem;
 }
-.settings-tabs button {
-  background: none;
-  border: none;
-  border-bottom: 3px solid transparent;
-  border-radius: 0;
-  padding: 10px 1px;
-  color: #cbd5e1;
+.shell main .settings-tabs a {
+  flex-shrink: 0;
+  border-bottom: 2px solid transparent;
+  padding: 1rem 0.25rem;
+  color: #9ca3af;
   white-space: nowrap;
+  font-weight: 500;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
 }
-.settings-tabs button:hover,
-.settings-tabs button[aria-pressed='true']:hover {
-  background: #273449;
-  color: #fff;
+.shell main .settings-tabs a:hover {
+  color: #d1d5db;
+  text-decoration: none;
   border-color: #6b7280;
 }
-.settings-tabs button[aria-pressed='true'] {
-  color: #c4b5fd;
-  border-color: #8b5cf6;
+.shell main .settings-tabs a:focus-visible {
+  outline-offset: -3px;
+}
+.shell main .settings-tabs a[aria-current='page'] {
+  color: #a5b4fc;
+  border-color: #6366f1;
 }
 .settings-select {
   display: none;
   margin: 20px 0 26px;
 }
 .settings-body {
-  max-width: 1040px;
+  max-width: 72rem;
 }
+.settings-body > fieldset,
 .setting-form fieldset {
   padding: 0;
   border: none;
   margin: 0;
   min-width: 0;
 }
+/* Seerr SettingsMain form rows and help text. */
 .setting-row {
   display: grid;
-  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
-  gap: 8%;
-  align-items: center;
-  padding: 22px 0;
-  border-top: 1px solid var(--line);
-  font-size: 0.91rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 1rem;
+  align-items: start;
+  margin-block: 1.25rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
   overflow-wrap: anywhere;
 }
-.setting-row strong {
-  font-weight: 550;
+.setting-row > div:first-child > :is(strong, label) {
+  display: block;
+  color: #b4bfce;
+  font-weight: 700;
+}
+.setting-row > div:first-child > label {
+  margin-block: 0.25rem 0;
+  cursor: pointer;
 }
 .setting-row p,
-.setting-actions p {
-  font-size: 0.85rem;
-  color: #aab5c5;
-  margin: 5px 0 0;
+.setting-actions p,
+.settings-body > p,
+.settings-body .request-policy-note,
+.settings-body > fieldset > article > p {
+  max-width: 56rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: #9ca3af;
+  margin: 0.25rem 0 0;
 }
-.setting-row :is(input, select) {
-  max-width: 410px;
+.shell main .setting-row :is(input, select) {
+  max-width: min(100%, 36rem);
   margin: 0;
 }
 .setting-row input[readonly] {
@@ -79,34 +97,16 @@
   color: #cbd5e1;
   border-color: #475569;
 }
-.setting-row input[type='number'] {
-  max-width: 110px;
+.shell main .setting-row input[type='number'] {
+  max-width: min(100%, 9rem);
 }
-.setting-row input[role='switch'] {
-  appearance: none;
-  width: 44px;
-  min-height: 24px;
-  height: 24px;
-  border-radius: 14px;
-  border: 0;
+.setting-row input[type='checkbox'] {
   cursor: pointer;
-  padding: 2px;
-  background: #4b5563;
-  display: flex;
-  align-items: center;
-}
-.setting-row input[role='switch']:checked {
-  background: #6366f1;
-}
-.setting-row input[role='switch']::before {
-  content: '';
-  background: white;
-  border-radius: 50%;
-  width: 20px;
-  height: 20px;
-}
-.setting-row input[role='switch']:checked::before {
-  margin-left: auto;
+  width: 1.5rem;
+  min-height: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  accent-color: #4f46e5;
 }
 .setting-actions,
 .setting-cache {
@@ -119,16 +119,33 @@
 .setting-actions {
   border-top: 1px solid var(--line);
   padding-top: 20px;
-  margin-bottom: 32px;
+  margin-block: 2rem;
 }
 .setting-actions button:disabled {
   cursor: default;
 }
 .setting-form h2,
-.settings-body > h2 {
-  font-size: 1.3rem;
-  font-weight: 600;
-  margin: 24px 0 16px;
+.settings-body > h2,
+.settings-body > fieldset > article > h2 {
+  font-size: 1.5rem;
+  line-height: 2rem;
+  font-weight: 700;
+  margin: 2.5rem 0 1.25rem;
+}
+.settings-body > .setting-form:first-child fieldset h2:first-child,
+.settings-body > h2:first-child {
+  margin-top: 0;
+}
+.settings-body > fieldset > article,
+.settings-body > article.channels {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+@media (max-width: 1380px) {
+  .settings-tabs {
+    gap: 1.25rem;
+  }
 }
 @media (max-width: 760px) {
   .settings-tabs {
@@ -140,9 +157,9 @@
   .setting-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
-    padding: 16px 0;
+    margin-block: 1.5rem;
   }
-  .setting-row:has([role='switch']) {
+  .setting-form .setting-row:has(input[type='checkbox']) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .setting-actions {

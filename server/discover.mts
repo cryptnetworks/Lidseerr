@@ -26,11 +26,11 @@ import {
   type Library,
 } from './media.mts';
 
-import { catalogInfo, annotate } from './catalog-info.mts';
+import { catalogInfo, annotate, albumRef } from './catalog-info.mts';
 import { allowed } from './access.mts';
 import type { User } from '../shared/contracts.mts';
-import { assertAllowed, filterShelves } from './lists.mts';
-import { playbackFor } from './library-sync.mts';
+import { assertAllowed, filterShelves, isBlocked } from './lists.mts';
+import { indexedListings, playbackFor } from './library-sync.mts';
 const localId = (id: unknown) =>
   Number.isInteger(id) && Number(id) > 0 && Number(id) < 1e9 ? String(id) : '';
 const mbid = (id: unknown) =>
@@ -320,6 +320,62 @@ function mime(b: Buffer) {
   )
     return 'image/webp';
 }
+// Preserve the Lidarr item and its request identity when both catalogs
+// return a match. Never infer the same album from a name or a provider ID.
+function mergeCards(catalog: Shelf[], playback: Shelf[], search: boolean) {
+  const reference = (i: Music) => (i.kind === 'artist' ? i.mbid : albumRef(i));
+  const edition = (i: Music) =>
+    i.artistMbid && i.releaseMbid
+      ? i.artistMbid + ':' + i.releaseMbid
+      : undefined;
+  const byRef = new Map<string, Music>();
+  const byEdition = new Map<string, Music | null>();
+  const combined: Shelf[] = [];
+  for (const row of catalog) {
+    const items = row.items.filter((i) => {
+      const key = reference(i);
+      if (!key) return true;
+      if (byRef.has(key)) return false;
+      byRef.set(key, i);
+      const release = edition(i);
+      if (release) byEdition.set(release, byEdition.has(release) ? null : i);
+      return true;
+    });
+    if (items.length) combined.push(shelf(row.title, items));
+  }
+  for (const row of playback) {
+    const items = row.items.filter((i) => {
+      const key = reference(i);
+      const release = edition(i);
+      const match = key
+        ? byRef.get(key)
+        : release
+          ? byEdition.get(release)
+          : undefined;
+      if (match) {
+        match.library = i.library;
+        match.art ??= i.art;
+        return false;
+      }
+      if (key) byRef.set(key, i);
+      return true;
+    });
+    if (items.length) combined.push(shelf(row.title, items));
+  }
+  if (!search) return combined;
+  const results = combined.flatMap((s) => s.items);
+  return [
+    shelf(
+      'Artists',
+      results.filter((i) => i.kind === 'artist'),
+    ),
+    shelf(
+      'Albums',
+      results.filter((i) => i.kind === 'album'),
+    ),
+  ].filter((s) => s.items.length);
+}
+
 export function registerDiscover(
   app: FastifyInstance,
   authorize: (req: FastifyRequest, level?: 'admin') => { id: number },
@@ -342,42 +398,11 @@ export function registerDiscover(
       ? [first, ...sources.filter((s) => s !== first)]
       : sources;
   }
-  // Hide only confirmed matches on home shelves. Leave explicit searches and
-  // artist discographies intact, including during a library outage.
+  // Scope checked file evidence to both the artist and release group.
   const evidence = new Map<
     string,
     { state: Music['availability']; until: number }
   >();
-  const available = new Map<string, number>();
-  function home(data: Shelf[]) {
-    const scope = controls?.scope();
-    if (!controls || !scope) return data;
-    const { hideAvailable, hideRequested, libraryHours } = controls.options();
-    if (!hideAvailable && !hideRequested) return data;
-    const now = Date.now();
-    const match = controls.db
-      .prepare(`SELECT r.decision,r.processing,p.library,p.checked,p.failed
-        FROM requests r JOIN request_context c ON c.requestId=r.id
-        LEFT JOIN request_progress p ON p.requestId=r.id
-        WHERE r.releaseGroup=? AND c.scope=? AND r.decision IN ('pending','approved')
-        ORDER BY r.id DESC LIMIT 1`);
-    return data.map((s) => ({
-      ...s,
-      items: s.items.filter((item) => {
-        if (item.kind !== 'album' || !item.mbid) return true;
-        const row = match.get(item.mbid, scope);
-        if (hideRequested && row && row.processing !== 'finished') return false;
-        if (!hideAvailable) return true;
-        const fresh = available.get(item.mbid);
-        if (fresh && Math.abs(fresh) > now) return fresh < 0;
-        return !(
-          row?.library === 'imported' &&
-          !row.failed &&
-          Number(row.checked) >= now - libraryHours * 7200000
-        );
-      }),
-    }));
-  }
   const artists = new Map<string, Music>();
   const albums = new Map<string, Music>();
   const albumKey = (id: string, group: string, artist: string) =>
@@ -397,7 +422,10 @@ export function registerDiscover(
     if (!rate.isAllowed && rate.isExceeded)
       throw new ApiError(429, 'Too many music lookups. Try again in a minute.');
   }
-  const covers = new Map<string, { source: Library; id: string }>();
+  const covers = new Map<
+    string,
+    { source: Library; id: string; item: Music }
+  >();
   type Feed = {
     shelves: Shelf[];
     limited?: boolean;
@@ -471,92 +499,138 @@ export function registerDiscover(
       throw err;
     }
   }
+  function present(library: Library, data: Shelf[]) {
+    const visible = controls
+      ? filterShelves(controls.db, data, library.name === 'Lidarr')
+      : data;
+    return visible
+      .filter((s) => s.items.length)
+      .map((s) =>
+        shelf(
+          s.title,
+          s.items.map((item) => {
+            const artistId = item.kind === 'artist' ? item.id : item.artistId;
+            if (artistId) {
+              const key = library.name + '-' + artistId;
+              if (item.kind === 'artist' || !artists.has(key))
+                remember(
+                  artists,
+                  key,
+                  item.kind === 'artist'
+                    ? item
+                    : {
+                        kind: 'artist',
+                        id: artistId,
+                        title: item.artist ?? '',
+                        mbid: item.artistMbid,
+                      },
+                );
+            }
+            if (library.name === 'Lidarr' && item.kind === 'album') {
+              remember(
+                albums,
+                albumKey(item.id, item.mbid ?? '', item.artistMbid ?? ''),
+                item,
+              );
+            }
+            const fallbackArt = controls?.catalogArt?.fallback(item);
+            // Return new objects per member. Never attach badges, scoped URLs
+            // or viewer-specific state to an entry in the shared feed cache.
+            const card: Music = { ...item, source: library.name, fallbackArt };
+            if (library.name !== 'Lidarr') card.library = library.name;
+            if (!item.art) return card;
+            const key = library.name + '-' + item.art;
+            covers.delete(key);
+            covers.set(key, { source: library, id: item.art, item });
+            if (covers.size > 4096) covers.delete(covers.keys().next().value!);
+            return { ...card, art: '/api/v1/art/' + key };
+          }),
+        ),
+      );
+  }
+
   app.post(
     '/api/v1/discover',
     { config: { rateLimit: { max: 90, timeWindow: 60000 } } },
     async (req) => {
-      authorize(req);
+      const viewer = authorize(req);
       const { source, query, artist } = body(req, 'source', 'query', 'artist');
+      const unified = source === 'All';
       if (
         query.length > 100 ||
         /\p{Cc}/u.test(query) ||
-        (artist && (!safeId(artist) || query))
+        (artist && (unified || !safeId(artist) || query))
       )
         throw new ApiError(400, 'Invalid library search.');
       if (!libraries.length) return { sources, shelves: [] };
-      const library = source
-        ? libraries.find((l) => l.name === source)
-        : libraries.find((l) => l.name === ordered()[0]);
+      const orderedSources = ordered();
+      const player = orderedSources.find((s) => s !== 'Lidarr');
+      const catalog = libraries.find((l) => l.name === 'Lidarr');
+      const playback = libraries.find((l) => l.name === player);
+      const library = unified
+        ? (catalog ?? playback)
+        : libraries.find((l) => l.name === (source || orderedSources[0]));
       if (!library) throw new ApiError(400, 'Unknown library.');
-      const selected = artists.get(library.name + '-' + artist);
+      const selected = artist
+        ? artists.get(library.name + '-' + artist)
+        : undefined;
       if (artist && !selected)
         throw new ApiError(
           404,
           'Select the artist from a current library result.',
         );
+      if (controls && selected) assertAllowed(controls.db, selected);
       if (query && library.name === 'Lidarr' && !validSearch(query))
         throw new ApiError(400, 'Use an artist or album name.');
+      const revision = libraries;
       if (query || artist) await throttle(req);
-      const {
-        shelves: data,
-        limited,
-        lookupUnavailable,
-      } = await browse(library, query.trim(), selected);
-      authorize(req);
-      if (!libraries.includes(library))
+      if (libraries !== revision)
         throw new ApiError(409, 'Library changed. Refresh Discover.');
-      const visible = controls
-        ? filterShelves(controls.db, data, library.name === 'Lidarr')
-        : data;
-      let shelves = (
-        !artist && !query.trim() && library.name === 'Lidarr'
-          ? home(visible)
-          : visible
+      const targets =
+        unified && catalog && playback ? [catalog, playback] : [library];
+      const results = await Promise.allSettled(
+        targets.map((l) => browse(l, query.trim(), selected)),
+      );
+      const who = authorize(req) as User;
+      if (
+        viewer.id !== who.id ||
+        libraries !== revision ||
+        !libraries.includes(library)
       )
-        .filter((s) => s.items.length)
-        .map((s) =>
-          shelf(
-            s.title,
-            s.items.map((item) => {
-              const artistId = item.kind === 'artist' ? item.id : item.artistId;
-              if (artistId) {
-                const key = library.name + '-' + artistId;
-                if (item.kind === 'artist' || !artists.has(key))
-                  remember(
-                    artists,
-                    key,
-                    item.kind === 'artist'
-                      ? item
-                      : {
-                          kind: 'artist',
-                          id: artistId,
-                          title: item.artist ?? '',
-                          mbid: item.artistMbid,
-                        },
-                  );
-              }
-              if (library.name === 'Lidarr' && item.kind === 'album') {
-                remember(
-                  albums,
-                  albumKey(item.id, item.mbid ?? '', item.artistMbid ?? ''),
-                  item,
-                );
-              }
-              const fallbackArt = controls?.catalogArt?.fallback(item);
-              if (!item.art)
-                return fallbackArt ? { ...item, fallbackArt } : item;
-              const key = library.name + '-' + item.art;
-              covers.delete(key);
-              covers.set(key, { source: library, id: item.art });
-              if (covers.size > 4096)
-                covers.delete(covers.keys().next().value!);
-              return { ...item, fallbackArt, art: '/api/v1/art/' + key };
-            }),
-          ),
+        throw new ApiError(409, 'Library changed. Refresh Discover.');
+      if (controls && selected) assertAllowed(controls.db, selected);
+      const unavailable: Source[] = [];
+      const feeds = results.map((r, i) => {
+        if (r.status === 'fulfilled') return r.value;
+        unavailable.push(targets[i].name);
+        return undefined;
+      });
+      if (
+        results[0].status === 'rejected' &&
+        unavailable.length === targets.length
+      )
+        throw results[0].reason;
+      const primary = feeds[0];
+      let shelves = present(library, primary?.shelves ?? []);
+      if (
+        player &&
+        controls &&
+        library.name === 'Lidarr' &&
+        !unavailable.includes(player)
+      ) {
+        const items = shelves.flatMap((s) => s.items);
+        const hits = indexedListings(controls.db, player, items);
+        for (const card of items)
+          if (hits.has(albumRef(card))) card.library = player;
+      }
+      if (feeds[1])
+        shelves = mergeCards(
+          shelves,
+          present(targets[1], feeds[1].shelves),
+          !!query,
         );
       const scope = controls?.scope();
       if (controls && scope && library.name === 'Lidarr') {
-        const who = authorize(req) as User;
         shelves = annotate(
           controls.db,
           scope,
@@ -566,14 +640,16 @@ export function registerDiscover(
           !artist && !query,
           allowed(controls.db, who, 'recent'),
           allowed(controls.db, who, 'lists'),
+          controls.options(),
         );
       }
       return {
         sources: ordered(),
         source: library.name,
         shelves,
-        limited,
-        lookupUnavailable,
+        limited: primary?.limited,
+        lookupUnavailable: primary?.lookupUnavailable,
+        ...(unavailable.length ? { unavailable } : {}),
       };
     },
   );
@@ -676,9 +752,11 @@ export function registerDiscover(
       authorize(req);
       if (source !== lidarr || profile !== configuredProfile?.())
         throw new ApiError(409, 'Configuration changed. Check again.');
-      if (selected.mbid) {
+      const key = albumRef(selected);
+      if (key) {
+        evidence.delete(key);
         if (status.state !== 'unknown')
-          evidence.set(selected.mbid, {
+          evidence.set(key, {
             state:
               status.state === 'imported'
                 ? 'Imported'
@@ -687,15 +765,8 @@ export function registerDiscover(
                   : 'Missing',
             until: Date.now() + 300000,
           });
-        else evidence.delete(selected.mbid);
         if (evidence.size > 4096)
           evidence.delete(evidence.keys().next().value!);
-        available.set(
-          selected.mbid,
-          (status.state === 'imported' ? 1 : -1) * (Date.now() + 300000),
-        );
-        if (available.size > 4096)
-          available.delete(available.keys().next().value!);
       }
       return status;
     },
@@ -714,6 +785,8 @@ export function registerDiscover(
       if (!library) throw new ApiError(400, 'Unknown library.');
       const shelves = await library.browse('', '');
       authorize(req, 'admin');
+      if (!libraries.includes(library))
+        throw new ApiError(409, 'Library changed. Refresh Discover.');
       return { hasMusic: shelves.some((s) => s.items.length > 0) };
     },
   );
@@ -731,7 +804,6 @@ export function registerDiscover(
       images.clear();
     }
     if (part !== 'images') {
-      available.clear();
       evidence.clear();
       cache.clear();
     }
@@ -756,7 +828,8 @@ export function registerDiscover(
       authorize(req);
       const key = req.params.key,
         entry = covers.get(key);
-      if (!entry) return reply.code(404).send();
+      if (!entry || (controls && isBlocked(controls.db, entry.item)))
+        return reply.code(404).send();
       const saved = thumbnails.get(key);
       if (saved && saved.until > Date.now())
         return reply.type(saved.type).send(saved.value);
@@ -771,7 +844,11 @@ export function registerDiscover(
       }
       const value = await image.catch(() => null);
       authorize(req);
-      if (!libraries.includes(entry.source)) return reply.code(404).send();
+      if (
+        !libraries.includes(entry.source) ||
+        (controls && isBlocked(controls.db, entry.item))
+      )
+        return reply.code(404).send();
       const type = value && mime(value);
       if (!type || !value || value.length > 2000000)
         return reply.code(404).send();
@@ -804,6 +881,16 @@ export function registerDiscover(
   }
   return {
     clearCache,
+    // Only reuse approved, still-registered cover URLs. A request list must
+    // never start a metadata search or send a member's history to a provider.
+    requestCovers: () => {
+      const art = new Map<string, string>();
+      for (const [key, { item }] of covers) {
+        const ref = albumRef(item);
+        if (ref) art.set(ref, '/api/v1/art/' + key);
+      }
+      return art;
+    },
     statistics: () => ({
       sources: [...sources],
       images: thumbnails.size + (controls?.catalogArt?.size() ?? 0),

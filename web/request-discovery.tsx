@@ -3,9 +3,9 @@ import {
   CheckCircleIcon,
   ChevronRightIcon,
   ClockIcon,
-  InboxIcon,
   PlusIcon,
 } from '@heroicons/react/24/outline';
+import { Cover } from './Cover.tsx';
 import { can } from '../shared/access.mts';
 import type { Session, Music } from '../shared/contracts.mts';
 import type {
@@ -46,22 +46,16 @@ export function RequestShelf({
       window.removeEventListener('lidseerr:requests-changed', reload);
   }, [reload]);
   if (error) return feedback;
-  if (
-    !data ||
-    (!data.recent.length &&
-      data.pending === undefined &&
-      data.delivery === undefined)
-  )
+  if (!data || (!data.recent.length && !data.pending && !data.delivery))
     return null;
   return (
     <section className="request-shelf" aria-label={t('Recent requests')}>
       <div className="request-shelf-tools">
         <Button onClick={() => openRequests('mine')}>
-          <InboxIcon />
-          {t('My recent requests')}
+          {t('Recent requests')}
           <ChevronRightIcon />
         </Button>
-        {data.pending !== undefined && (
+        {!!data.pending && (
           <Button
             className={data.pending ? 'primary' : ''}
             onClick={() => openRequests('review')}
@@ -71,7 +65,7 @@ export function RequestShelf({
             {data.pending === 1 ? 'approval' : 'approvals'}
           </Button>
         )}
-        {data.delivery !== undefined && (
+        {!!data.delivery && (
           <Button onClick={() => openRequests('delivery')}>
             {t('Delivery')} · {data.delivery} active
             <ChevronRightIcon />
@@ -101,6 +95,14 @@ export function RequestShelf({
                 key={entry.id}
                 onClick={() => openRequests('mine', entry.id)}
               >
+                <Cover
+                  item={{
+                    kind: 'album',
+                    id: String(entry.id),
+                    mbid: entry.group,
+                    title: entry.title,
+                  }}
+                />
                 <strong>{entry.title}</strong>
                 <span>{entry.artist}</span>
                 <small>{t(label)}</small>

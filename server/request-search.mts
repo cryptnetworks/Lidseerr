@@ -54,13 +54,34 @@ export function registerRequestSearch(
   db: DatabaseSync,
   authorize: (req: FastifyRequest) => User,
   enabled: boolean,
+  requestCovers?: () => Map<string, string>,
 ) {
+  app.get('/api/v1/navigation', async (req) => {
+    const user = authorize(req);
+    return {
+      ...(allowed(db, user, 'request') && { quota: allowance(db, user).quota }),
+      ...(allowed(db, user, 'review') && {
+        pending: Number(
+          db
+            .prepare('SELECT count(*) n' + joins + ' WHERE ' + scope.review)
+            .get({ me: user.id })!.n,
+        ),
+      }),
+      ...(allowed(db, user, 'manageIssues') && {
+        issues: Number(
+          db
+            .prepare('SELECT count(*) n FROM music_issues WHERE resolved=0')
+            .get()!.n,
+        ),
+      }),
+    };
+  });
   app.get(path + '/shelf', async (req): Promise<RecentRequests> => {
     const actor = authorize(req);
     const recent = allowed(db, actor, 'recent')
       ? (db
           .prepare(
-            `SELECT r.id,s.title,s.artist,r.decision,r.processing
+            `SELECT r.id,s.title,s.artist,r.releaseGroup AS "group",r.decision,r.processing
       ${joins} WHERE ${scope.mine} ORDER BY r.created DESC,r.id DESC LIMIT 5`,
           )
           .all({ me: actor.id }) as RecentRequests['recent'])
@@ -163,7 +184,7 @@ export function registerRequestSearch(
     const rows = db
       .prepare(
         `
-      SELECT r.id,s.title,s.artist,r.releaseGroup AS "group",c.type,r.created,
+      SELECT r.id,s.title,s.artist,r.releaseGroup AS "group",s.artistMbid,c.type,r.created,
         s.observed AS observedAt,r.decision,r.processing,
         CASE WHEN r.owner=@me THEN 'owner' WHEN f.userId IS NOT NULL THEN 'following' ELSE 'other' END AS relation,
         CASE WHEN @staff THEN u.username END AS requester,
@@ -203,6 +224,7 @@ export function registerRequestSearch(
       RequestItem,
       'history' | 'canWithdraw' | 'requester' | 'progress'
     > & {
+      artistMbid: string;
       canWithdraw: number;
       requester: string | null;
       requesterId: number | null;
@@ -217,6 +239,7 @@ export function registerRequestSearch(
       local: number;
       requireEdition: number | null;
     })[];
+    const covers = rows.length ? requestCovers?.() : undefined;
     const history = db.prepare(
       'SELECT time,action,reason FROM request_history WHERE requestId=? ORDER BY rowid',
     );
@@ -257,6 +280,7 @@ export function registerRequestSearch(
           editableRequest(db, item.id);
         return {
           ...item,
+          art: covers?.get(item.artistMbid + ':' + item.group),
           ...(chain?.length && { transfers: chain }),
           ...(editable && {
             edit: {

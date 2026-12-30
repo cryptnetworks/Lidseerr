@@ -352,7 +352,7 @@ export function ResultRows({
         const items = s.items.filter(
           (_, i) => Math.floor((i + start) / size) === current,
         );
-        return items.length ? render({ ...s, items }, pages > 1) : null;
+        return items.length ? render({ ...s, items }, true) : null;
       })}
       {pages > 1 && (
         <div className="row">
