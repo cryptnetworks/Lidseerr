@@ -22,15 +22,44 @@ export async function bytes(response: Response, max: number) {
     await response.body?.cancel();
     throw Error('Upstream unavailable');
   }
+  return boundedBytes(response.body, max);
+}
+
+export async function boundedBytes(
+  body: AsyncIterable<Uint8Array>,
+  max: number,
+) {
   let length = 0;
   const chunks = [];
-  for await (const chunk of response.body) {
+  for await (const chunk of body) {
     length += chunk.length;
     if (length > max) throw Error('Upstream size limit');
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
 }
+
+// Check the unparsed authority. URL normalisation would otherwise accept
+// escaped names, dot segments, or an empty port, and discard explicit :80.
+export function canonicalDockerLidarr(address: string): string | undefined {
+  const match =
+    /^(https?):\/\/lidarr(?::([1-9]\d{0,4}))?((?:\/[a-zA-Z0-9_-]+)*\/?)$/.exec(
+      address,
+    );
+  if (!match || address.length > 2048) return;
+  const [, protocol, port = '8686', path] = match;
+  if (Number(port) > 65535) return;
+  return protocol + '://lidarr:' + port + path.replace(/\/?$/, '/');
+}
+
+export function lidarrDestination(address: string, key: string, http = false) {
+  const alias = canonicalDockerLidarr(address);
+  if (!alias) return privateDestination(address, key, http);
+  if (!key || (!http && alias.startsWith('http:')))
+    throw Error('Invalid operator configuration');
+  return new URL(alias);
+}
+
 export function privateDestination(address: string, key: string, http = false) {
   const url = new URL(address);
   const host = url.hostname;

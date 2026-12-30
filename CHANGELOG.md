@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.1
+
+- Fixed [#62](https://github.com/cryptnetworks/Lidseerr/issues/62). Lidarr setup and service settings now accept `http://lidarr` on a shared Docker network. The default port is 8686. The saved name follows container address changes.
+- Connection tests now explain a timeout or missing Docker peer. HTTP still requires explicit approval. Other media integrations keep their existing address rules.
+- No database migration is required. Existing IP connections remain unchanged. Back up the data directory before upgrading. Before rolling back to v0.1.0, switch any saved Docker name back to a supported private IP or restore the pre-upgrade backup.
+
 ## v0.1.0
 
 First public release of Lidseerr, a self-hosted music request app for Lidarr.

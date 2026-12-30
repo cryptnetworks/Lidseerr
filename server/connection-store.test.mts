@@ -19,7 +19,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Source } from '../shared/contracts.mts';
-import { migrate, transaction } from './database.mts';
+import { runtimeIntegrations } from './credentials.mts';
+import { digest, migrate, transaction } from './database.mts';
 import {
   loadManaged,
   removeManaged,
@@ -116,6 +117,113 @@ test('canonicalizes only private literal IPv4 with a safe prefix and explicit pl
     '%31%30.0.0.1',
   ])
     assert.throws(() => validateConnection('https://' + address, key, true));
+});
+
+test('only Lidarr accepts the exact Docker alias, with HTTP consent and explicit stored port', (t) => {
+  const { save, load } = fixture(t);
+  for (const [input, expected] of [
+    ['http://lidarr', 'http://lidarr:8686/'],
+    ['https://lidarr/music', 'https://lidarr:8686/music/'],
+    ['http://lidarr:80/', 'http://lidarr:80/'],
+    ['https://lidarr:443/music', 'https://lidarr:443/music/'],
+    ['https://lidarr:65535/base-1/a_b/', 'https://lidarr:65535/base-1/a_b/'],
+  ]) {
+    const http = input.startsWith('http:');
+    assert.equal(validateConnection(input, key, http, 'Lidarr'), expected);
+    save({ url: input, key, allowHttp: http }).committed();
+    assert.deepEqual(load(), { url: expected, key, allowHttp: http });
+    assert.throws(() => validateConnection(input, key, http));
+    if (http)
+      assert.throws(() => validateConnection(input, key, false, 'Lidarr'));
+    for (const source of ['Plex', 'Jellyfin', 'Navidrome'] as const) {
+      assert.throws(() => validateConnection(input, key, http, source));
+      assert.throws(
+        () => save({ url: input, key, allowHttp: http }, source),
+        storageError,
+      );
+    }
+  }
+  for (const host of [
+    'localhost',
+    'plex',
+    'Lidarr',
+    'lidarr.',
+    'lidarr.local',
+    'lidarr-1',
+    '%6cidarr',
+    'lidarr@10.0.0.2',
+    'user@lidarr',
+    'lidarr:',
+    'lidarr:0',
+    'lidarr:08686',
+    'lidarr:65536',
+    'lidarr/?',
+    'lidarr/#',
+    'lidarr//music',
+    'lidarr/a/..',
+    'lidarr/%2f',
+    'lidarr/a\\b',
+    'lidarr\t',
+    'lidarr\n',
+    'lidarr/private-' + key,
+  ])
+    assert.throws(() =>
+      validateConnection('https://' + host, key, true, 'Lidarr'),
+    );
+  assert.throws(() =>
+    validateConnection('https://lidarr', '8686', false, 'Lidarr'),
+  );
+});
+
+test('a staged Docker connection binds its key and scope to the exact saved port across restarts', (t) => {
+  const { db, dir, dbPath, operator } = fixture(t);
+  const env = {
+    LIDARR_URL: 'http://lidarr/music',
+    ALLOW_PRIVATE_HTTP: '1',
+    LIDARR_KEY_FILE: operator,
+  };
+  const calls: [string, string, boolean][] = [];
+  const connect = (base: string, credential: string, http: boolean) => {
+    calls.push([base, credential, http]);
+    return async () => undefined;
+  };
+  const runtime = runtimeIntegrations(db, env, connect, dir);
+  const settings = runtime.settings!;
+  const initial = 'http://lidarr:8686/music/';
+  const target = 'http://lidarr:80/music/';
+  assert.equal(runtime.integration?.base, initial);
+  assert.equal(settings.publish(initial), true);
+  assert.equal(settings.publish(target), false);
+  for (const source of ['Plex', 'Jellyfin', 'Navidrome'] as const)
+    assert.throws(() => settings.stage(source, target, key, true));
+  assert.throws(() => settings.stage('Lidarr', target, key, false));
+  const staged = settings.stage('Lidarr', target.slice(0, -1), key, true);
+  assert.equal(staged.scope, digest(target));
+  transaction(db, staged.persist).committed();
+  staged.activate();
+  assert.equal(settings.describe('Lidarr').url, target);
+  db.close();
+  const reopened = new DatabaseSync(dbPath);
+  try {
+    const restart = runtimeIntegrations(reopened, env, connect, dir);
+    assert.equal(restart.integration?.base, target);
+    assert.equal(restart.integration?.write, undefined);
+    assert.equal(restart.settings?.publish(target), false);
+    reopened
+      .prepare('UPDATE managed_connections SET url=? WHERE source=?')
+      .run(initial, 'Lidarr');
+    assert.throws(
+      () => runtimeIntegrations(reopened, env, connect, dir),
+      storageError,
+    );
+    assert.deepEqual(calls, [
+      [initial, 'operator-only', true],
+      [target, key, true],
+      [target, key, true],
+    ]);
+  } finally {
+    reopened.close();
+  }
 });
 
 test('rejects ambiguous URLs and invalid or embedded secrets with a fixed diagnostic', () => {

@@ -15,7 +15,7 @@ import {
   validateConnection,
 } from './connection-store.mts';
 import { ApiError } from './auth.mts';
-import { secret } from './remote.mts';
+import { canonicalDockerLidarr, secret } from './remote.mts';
 import type { Read } from './service.mts';
 import type { Write } from './submission.mts';
 import { submissionWriter } from './submission-worker.mts';
@@ -75,7 +75,10 @@ export function runtimeIntegrations(
       allowHttp: false,
       locked: false,
     };
-  const originalBase = env.LIDARR_URL?.replace(/\/?$/, '/');
+  const originalBase = env.LIDARR_URL
+    ? (canonicalDockerLidarr(env.LIDARR_URL) ??
+      env.LIDARR_URL.replace(/\/?$/, '/'))
+    : undefined;
   const saved = (name: Source) =>
     directory ? loadManaged(db, directory, name) : undefined;
   const disabled = (name: Source) =>
@@ -233,7 +236,7 @@ export function runtimeIntegrations(
       throw new ApiError(409, 'This service is pinned by the server operator.');
     let client: Client, url: string;
     try {
-      url = validateConnection(input, key, allowHttp);
+      url = validateConnection(input, key, allowHttp, name);
       client =
         name === 'Lidarr'
           ? { base: url, read: connect(url, key, allowHttp, timeout) }
@@ -241,7 +244,9 @@ export function runtimeIntegrations(
     } catch {
       throw new ApiError(
         400,
-        'Use a private IPv4 address, a valid port and a new service key. HTTP requires explicit approval.',
+        name === 'Lidarr'
+          ? 'Use a private IPv4 address or the Docker name lidarr, a valid port and a new service key. HTTP requires explicit approval.'
+          : 'Use a private IPv4 address, a valid port and a new service key. HTTP requires explicit approval.',
       );
     }
     return {

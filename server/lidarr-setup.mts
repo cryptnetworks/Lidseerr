@@ -1,4 +1,5 @@
 import { ApiError } from './auth.mts';
+import { DockerPeerError } from './docker-lidarr.mts';
 import type { Read } from './service.mts';
 
 type Choice = { id: string; name: string };
@@ -12,13 +13,20 @@ async function load(read: Read, route: string) {
     return await read(route);
   } catch (error) {
     // An upstream error can contain a URL, raw response or credentials.
+    if (error instanceof DockerPeerError)
+      throw new ApiError(
+        409,
+        'Docker must resolve lidarr to one private container on a shared network. Check the service name and network.',
+      );
     if (
       record(error) &&
-      (error.name === 'TimeoutError' || error.name === 'AbortError')
+      (error.name === 'TimeoutError' ||
+        error.name === 'AbortError' ||
+        (record(error.cause) && error.cause.code === 'UND_ERR_CONNECT_TIMEOUT'))
     )
       throw new ApiError(
         504,
-        'Lidarr timed out. Check connectivity and try again.',
+        'Lidarr timed out. Check the address and port from the Lidseerr container. On a shared Docker network, try the service name lidarr.',
       );
     throw new ApiError(
       502,

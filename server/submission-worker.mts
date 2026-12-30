@@ -4,7 +4,8 @@ import { transaction } from './database.mts';
 import { notifyProgress } from './notifications.mts';
 import { claim } from './jobs.mts';
 import { fields, rows } from './media.mts';
-import { privateDestination, bytes } from './remote.mts';
+import { canonicalDockerLidarr, lidarrDestination } from './remote.mts';
+import { lidarrRequest } from './docker-lidarr.mts';
 import {
   submitAlbum,
   type SubmissionTarget,
@@ -53,8 +54,11 @@ export function submissionWriter(
   http: boolean,
   approved: string,
 ): Write {
-  const url = privateDestination(base, key, http);
-  assertSafe(base === approved.replace(/\/?$/, '/'));
+  const url = lidarrDestination(base, key, http);
+  assertSafe(
+    (canonicalDockerLidarr(base) ?? base) ===
+      (canonicalDockerLidarr(approved) ?? approved.replace(/\/?$/, '/')),
+  );
   return async (route, payload) => {
     if (route === 'command' || route === 'album/monitor') {
       oneAlbum(payload);
@@ -89,14 +93,16 @@ export function submissionWriter(
           identifier(groups[0]),
       );
     }
-    const response = await fetch(new URL('api/v1/' + route, url), {
-      method: route === 'album/monitor' ? 'PUT' : 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000),
-      headers: { 'X-Api-Key': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await bytes(response, 2_000_000);
+    const { data } = await lidarrRequest(
+      new URL('api/v1/' + route, url),
+      key,
+      10000,
+      2_000_000,
+      {
+        method: route === 'album/monitor' ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
     return data.length ? JSON.parse(data.toString()) : null;
   };
 }

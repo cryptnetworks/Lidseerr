@@ -284,7 +284,7 @@ export function setupRegistry(
           audit('failed');
           if (
             error instanceof ApiError &&
-            [401, 403, 409].includes(error.statusCode)
+            [401, 403, 409, 504].includes(error.statusCode)
           )
             throw error;
           throw new ApiError(

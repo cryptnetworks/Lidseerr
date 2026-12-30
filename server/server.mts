@@ -32,8 +32,13 @@ import { readFileSync } from 'node:fs';
 import { openDatabase, dataDir, firstAdminPending } from './database.mts';
 import { accounts, ApiError, body } from './auth.mts';
 import { DatabaseSync } from 'node:sqlite';
-import { privateDestination, bytes } from './remote.mts';
+import { lidarrDestination } from './remote.mts';
+import { lidarrRequest } from './docker-lidarr.mts';
 import { type Read } from './service.mts';
+
+const version: string = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+).version;
 
 export function connection(
   address: string,
@@ -41,7 +46,7 @@ export function connection(
   http = false,
   timeout?: () => number,
 ): Read {
-  const url = privateDestination(address, key, http);
+  const url = lidarrDestination(address, key, http);
   return async (route, params) => {
     const catalog = route === 'artist' && !params;
     const oneParam = Object.keys(params ?? {}).length === 1;
@@ -75,19 +80,14 @@ export function connection(
       throw Error();
     const endpoint = new URL('api/v1/' + route, url);
     endpoint.search = new URLSearchParams(params).toString();
-    const response = await fetch(endpoint, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(
-        catalog
-          ? 90000
-          : albums && params?.artistId
-            ? 60000
-            : (timeout?.() ?? 10000),
-      ),
-      headers: { 'X-Api-Key': key },
-    });
-    const data = await bytes(
-      response,
+    const { data, type } = await lidarrRequest(
+      endpoint,
+      key,
+      catalog
+        ? 90000
+        : albums && params?.artistId
+          ? 60000
+          : (timeout?.() ?? 10000),
       catalog
         ? 64_000_000
         : route === 'album'
@@ -96,11 +96,7 @@ export function connection(
             ? 4_000_000
             : 2_000_000,
     );
-    if (art)
-      return response.headers.get('content-type')?.split(';')[0] ===
-        'image/jpeg'
-        ? data
-        : null;
+    if (art) return type?.split(';')[0] === 'image/jpeg' ? data : null;
     const result = JSON.parse(data.toString());
     // A service might reflect its own credential in a display label.
     if (
@@ -259,7 +255,7 @@ export async function application(
     () => ({
       ...discovery.statistics(),
       origin,
-      version: '0.1 development',
+      version,
       schema: Number(db.prepare('PRAGMA user_version').get()?.user_version),
       writer: !!lidarr?.write,
     }),

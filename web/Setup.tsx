@@ -21,6 +21,12 @@ import type {
   Source,
 } from '../shared/contracts.mts';
 import { request } from './api.mts';
+import {
+  address,
+  defaults,
+  hostFields,
+  splitAddress,
+} from './setup-address.mts';
 import { Button, Alert, LoadingSpinner } from './components/Controls.tsx';
 import './setup-connections.css';
 
@@ -36,7 +42,6 @@ const description: Record<Source, string> = {
 };
 const steps = ['Lidarr', 'Media libraries', 'Review'];
 const empty: Selection = { root: '', quality: '', metadata: '', library: '' };
-const ports = { Plex: 32400, Jellyfin: 8920, Navidrome: 4533, Lidarr: 8686 };
 function status(service: SetupService) {
   return service.verified
     ? 'Verified'
@@ -45,51 +50,6 @@ function status(service: SetupService) {
       : service.configured
         ? 'Ready to test'
         : 'Not configured';
-}
-
-type Endpoint = { host: string; port: string; ssl: boolean; base: string };
-
-function defaults(name: Source): Endpoint {
-  return { host: '', port: String(ports[name]), ssl: true, base: '' };
-}
-
-// Split pasted or saved addresses without normalizing alternate IP forms,
-// user information, escaped path separators or relative path components.
-function splitAddress(value: string, current: Endpoint): Endpoint | undefined {
-  const parts =
-    /^(?:(https?):\/\/)?((?:\d{1,3}\.){3}\d{1,3})(?::([1-9]\d{0,4}))?((?:\/[a-z0-9_-]+)*\/?)$/i.exec(
-      value.trim(),
-    );
-  if (!parts) return;
-  const [, scheme, host, port, path] = parts;
-  const ssl = scheme ? scheme.toLowerCase() === 'https' : current.ssl;
-  return {
-    host,
-    ssl,
-    port: port ?? (scheme ? (ssl ? '443' : '80') : current.port),
-    base: path.replace(/\/$/, ''),
-  };
-}
-
-function address({ host, port, ssl, base }: Endpoint) {
-  if (
-    !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) ||
-    !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
-    host
-      .split('.')
-      .some((part) => Number(part) > 255 || String(Number(part)) !== part) ||
-    !/^[1-9]\d{0,4}$/.test(port) ||
-    Number(port) > 65535 ||
-    !/^(?:\/[a-z0-9_-]+)*\/?$/i.test(base)
-  )
-    return;
-  const standard = ssl ? '443' : '80';
-  const url =
-    (ssl ? 'https://' : 'http://') +
-    host +
-    (port === standard ? '' : ':' + port) +
-    base;
-  return url.length <= 2048 ? url : undefined;
 }
 
 function ConnectionForm({
@@ -108,26 +68,32 @@ function ConnectionForm({
   const { name, configured } = service;
   const id = useId();
   const [server, setServer] = useState(
-    () => splitAddress(initial, defaults(name)) ?? defaults(name),
+    () => splitAddress(name, initial) ?? defaults(name),
   );
   const [accepted, accept] = useState(false);
   const [warning, warn] = useState('');
   const secret = useRef<HTMLInputElement>(null);
   const credential = name === 'Plex' ? 'token' : 'API key';
   const { host, port, ssl, base } = server;
-  function change(fields: Partial<Endpoint>) {
+  const allowedHost =
+    name === 'Lidarr'
+      ? 'a private IPv4 address or the Docker service name “lidarr”'
+      : 'a private IPv4 address';
+  function change(fields: Partial<typeof server>) {
     setServer({ ...server, ...fields });
     accept(false);
     warn('');
     if (secret.current) secret.current.value = '';
   }
   function paste(value: string) {
-    const parts = splitAddress(value, server);
+    const parts = splitAddress(name, value, server);
     if (parts) change(parts);
     else {
       change({ host: '' });
       warn(
-        'Paste a private IPv4 URL without credentials, query strings or fragments.',
+        'Use ' +
+          allowedHost +
+          ' without credentials, query strings or fragments.',
       );
     }
   }
@@ -140,10 +106,12 @@ function ConnectionForm({
         if (busy || !secret.current) return;
         const key = secret.current.value.trim();
         secret.current.value = '';
-        const url = address(server);
+        const url = address(name, server);
         if (!url)
           return warn(
-            'Use a private IPv4 address, a port from 1 to 65535 and an optional path starting with /.',
+            'Use ' +
+              allowedHost +
+              ', a port from 1 to 65535 and an optional path starting with /.',
           );
         if (!key) return warn('Enter a fresh ' + name + ' ' + credential + '.');
         if (url.includes(key)) {
@@ -184,7 +152,7 @@ function ConnectionForm({
                 const text = event.target.value.trim();
                 if (/[:/]/.test(text) && text.length > host.length + 1)
                   paste(text);
-                else change({ host: text });
+                else change(hostFields(name, text, server));
               }}
               onBlur={() => {
                 if (/[:/]/.test(host)) paste(host);
@@ -192,8 +160,9 @@ function ConnectionForm({
             />
           </div>
           <p className="hint" id={id + 'help'}>
-            Use a private IPv4 address. Paste a full server URL to fill the
-            other fields.
+            {name === 'Lidarr'
+              ? 'Use a private IPv4 address or lidarr on a shared Docker network. Paste a URL such as http://lidarr:8686 to fill the other fields.'
+              : 'Use a private IPv4 address. Paste a full server URL to fill the other fields.'}
           </p>
         </div>
         <label htmlFor={id + 'port'}>Port</label>

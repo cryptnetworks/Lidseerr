@@ -1,6 +1,6 @@
 services:
   lidseerr:
-    image: '${LIDSEERR_IMAGE:-ghcr.io/cryptnetworks/lidseerr:v0.1.0}'
+    image: '${LIDSEERR_IMAGE:-ghcr.io/cryptnetworks/lidseerr:v0.1.1}'
     user: '65532:65532'
     init: true
     read_only: true

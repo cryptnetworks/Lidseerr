@@ -17,7 +17,11 @@ import { isIPv4 } from 'node:net';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Source } from '../shared/contracts.mts';
-import { privateDestination } from './remote.mts';
+import {
+  canonicalDockerLidarr,
+  lidarrDestination,
+  privateDestination,
+} from './remote.mts';
 
 // Server-only fields. url is a nonsecret base URL, allowHttp is the explicit
 // LAN exception, and key is the supplied credential (never return it to UI).
@@ -48,6 +52,7 @@ export function validateConnection(
   url: string,
   key: string,
   allowHttp: boolean,
+  source?: Source,
 ): string {
   try {
     check(
@@ -61,21 +66,26 @@ export function validateConnection(
         typeof allowHttp === 'boolean' &&
         url.length <= 2048,
     );
-    const match =
-      /^https?:\/\/(\d{1,3}(?:\.\d{1,3}){3})(?::[1-9]\d{0,4})?(?:\/[A-Za-z0-9_-]+)*\/?$/.exec(
-        url,
-      );
-    check(match && isIPv4(match[1]) && match[1] !== '127.0.0.1');
-    const base = privateDestination(
-      url.replace(/\/?$/, '/'),
-      key,
-      allowHttp,
-    ).href;
+    let base = source === 'Lidarr' ? canonicalDockerLidarr(url) : undefined;
+    if (base) {
+      // URL.href drops explicit HTTP :80 and HTTPS :443. An absent port
+      // would select Lidarr's :8686 on the next startup.
+      lidarrDestination(base, key, allowHttp);
+    } else {
+      const match =
+        /^https?:\/\/(\d{1,3}(?:\.\d{1,3}){3})(?::[1-9]\d{0,4})?(?:\/[A-Za-z0-9_-]+)*\/?$/.exec(
+          url,
+        );
+      check(match && isIPv4(match[1]) && match[1] !== '127.0.0.1');
+      base = privateDestination(url.replace(/\/?$/, '/'), key, allowHttp).href;
+    }
     check(base.length <= 2048 && !url.includes(key) && !base.includes(key));
     return base;
   } catch {
     throw Error(
-      'Enter a private IPv4 server URL and a separate API key. HTTP requires explicit approval.',
+      source === 'Lidarr'
+        ? 'Use a private IPv4 address or the Docker name lidarr and a separate API key. HTTP requires explicit approval.'
+        : 'Enter a private IPv4 server URL and a separate API key. HTTP requires explicit approval.',
     );
   }
 }
@@ -169,7 +179,7 @@ function read(folder: File, source: Source, row: Row) {
   );
   const key = data.toString('latin1');
   const allowHttp = row.allowHttp === 1;
-  const url = validateConnection(row.url, key, allowHttp);
+  const url = validateConnection(row.url, key, allowHttp, source);
   check(row.url === url);
   return { config: { url, allowHttp, key }, stored };
 }
@@ -391,7 +401,7 @@ export function saveManaged(
   try {
     check(db.isTransaction);
     const { key, allowHttp } = config;
-    const url = validateConnection(config.url, key, allowHttp);
+    const url = validateConnection(config.url, key, allowHttp, source);
     const previous = readRow(db, source);
     const folder = directory(dir, !previous);
     const prior = previous ? read(folder, source, previous).stored : undefined;

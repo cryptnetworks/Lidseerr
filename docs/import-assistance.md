@@ -12,7 +12,7 @@ LIDARR_URL=https://192.168.1.10:8686/ LIDARR_KEY_FILE="$HOME/.config/lidseerr/li
 
 In **Setup → Lidarr**, select **Test connection** to check the Lidarr 3.x version and list accessible root folders, quality profiles and metadata profiles. Select one of each and choose **Save Lidarr** to store defaults for future requests. Testing and saving leave Lidarr monitoring, downloads and files untouched. The key stays in the server-side file. Keep the same URL to preserve the scope of existing holds.
 
-Replace the example with your Lidarr base URL. Only literal private IPv4 addresses and 127.0.0.1 are supported. An optional base path is allowed. HTTPS requires a valid certificate for the IP. Use NODE_EXTRA_CA_CERTS for a private CA. Local loopback permits HTTP. For an isolated private LAN only, ALLOW_PRIVATE_HTTP=1 opts into sending the API key without transport encryption. No redirects are followed.
+Replace the example with your Lidarr base URL. The server accepts a private IPv4 address, local 127.0.0.1 or the [Docker service name lidarr](installation.md#lidarr-on-a-shared-docker-network). With the Docker name, open Lidarr separately using its browser address. Import Assistance hides the container-only link. An optional base path is allowed. HTTPS requires a valid certificate for the configured IP or name. Use NODE_EXTRA_CA_CERTS for a private CA. Local loopback permits HTTP. For an isolated private LAN only, ALLOW_PRIVATE_HTTP=1 opts into sending the API key without transport encryption. No redirects are followed.
 
 ## Resolve a hold
 

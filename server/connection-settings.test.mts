@@ -20,6 +20,7 @@ import type {
   Source,
 } from '../shared/contracts.mts';
 import { runtimeIntegrations } from './credentials.mts';
+import { DockerPeerError } from './docker-lidarr.mts';
 import { digest, migrate } from './database.mts';
 import { application, connection } from './server.mts';
 
@@ -47,7 +48,11 @@ function input(source: Source, revision = 1) {
   };
 }
 
-async function fixture(t: TestContext, provision?: 'locked' | 'unlocked') {
+async function fixture(
+  t: TestContext,
+  provision?: 'locked' | 'unlocked',
+  connect = connection,
+) {
   const dir = mkdtempSync(join(tmpdir(), 'lidseerr-ui-'));
   const data = join(dir, 'data');
   mkdirSync(data, { mode: 0o700 });
@@ -147,7 +152,7 @@ async function fixture(t: TestContext, provision?: 'locked' | 'unlocked') {
   });
 
   const start = () => {
-    const runtime = runtimeIntegrations(db, env, connection, data);
+    const runtime = runtimeIntegrations(db, env, connect, data);
     return application(
       db,
       origin,
@@ -313,6 +318,61 @@ test('all four services activate only after saving, without credentials in API, 
   assert.ok(settings().length > 0);
   await restart();
   for (const source of sources) await verify(source);
+});
+
+test('only Lidarr accepts its Docker alias and reloads the canonical destination after restart', async (t) => {
+  const alias = 'http://lidarr';
+  const canonical = 'http://lidarr:8686/';
+  const source = 'Lidarr';
+  const { call, calls, stage, status, settings, restart, health } =
+    await fixture(t, undefined, (base, credential, http) => {
+      assert.equal(base, canonical);
+      assert.equal(http, true);
+      // Use the existing offline Lidarr fixture in place of Docker DNS.
+      return connection(url.Lidarr, credential, http);
+    });
+  for (const name of ['Plex', 'Jellyfin', 'Navidrome'] as const)
+    for (const address of [alias, canonical])
+      await call(route, { ...input(name), url: address, allowHttp: '1' }, 400);
+  await call(route, { ...input(source), url: alias }, 403, 2);
+  await call(route, { ...input(source), url: alias, allowHttp: '0' }, 400);
+  assert.equal(calls.length, 0);
+  const staged = await stage(source, { url: alias });
+  assert.deepEqual(settings(), []);
+  await call('setup/save', staged);
+  await restart();
+  const saved = (await status()).services.find((s) => s.name === source)!;
+  assert.deepEqual(saved.connection, {
+    url: canonical,
+    managed: true,
+    locked: false,
+    allowHttp: true,
+  });
+  assert.equal(saved.verified?.version, version);
+  assert.equal((await call('holds')).lidarr, undefined);
+  await call('setup/check', { source });
+  await health(source);
+  await stage(source, { url: canonical });
+});
+
+test('setup explains Docker DNS and timeout failures without leaking the upstream error or saving a key', async (t) => {
+  const { call, remote, settings } = await fixture(t);
+  for (const error of [
+    new DockerPeerError(marker),
+    new DOMException(marker, 'TimeoutError'),
+    new TypeError(marker, { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } }),
+  ]) {
+    remote.before = async () => {
+      throw error;
+    };
+    const dns = error instanceof DockerPeerError;
+    const result = await call(route, input('Lidarr'), dns ? 409 : 504);
+    assert.match(
+      result.error,
+      dns ? /Docker must resolve/ : /Lidarr timed out/,
+    );
+    assert.deepEqual(settings(), []);
+  }
 });
 
 test('direct connection checks require a fresh administrator session and CSRF', async (t) => {
