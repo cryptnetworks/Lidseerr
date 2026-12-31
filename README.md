@@ -2,19 +2,21 @@
 
 A self-hosted music request application for Lidarr, inspired by [Seerr](https://docs.seerr.dev/).
 
-Browse shared music from Lidarr, Plex, Jellyfin and Navidrome. Search Lidarr beyond your library, [request albums and EPs](docs/requests.md) and follow progress from approval to [verified track files](docs/media-libraries.md#verify-an-album-in-lidarr). **Lidarr writes and external alerts are off by default.**
+Discover music from Lidarr and one shared Plex, Jellyfin or Navidrome server in a [single catalog](docs/catalog.md). Check availability directly on the artwork, [request albums and EPs](docs/requests.md) and follow progress from approval to [verified track files](docs/media-libraries.md#verify-an-album-in-lidarr). **Lidarr writes and external alerts are off by default.**
 
 When an import stalls, [Import Assistance](docs/import-assistance.md) compares the monitored and detected editions, including standard and deluxe releases. Administrators can review missing tracks, correct the match in Lidarr and recheck the import. Members get [notifications](docs/notifications.md) without seeing private queue diagnostics.
 
 See the [Seerr feature comparison and delivery plan](docs/seerr-parity.md) for music workflows and acceptance tests.
 
-**Start a request** from Discover or My Requests. Find an album in Lidarr or explicitly search MusicBrainz when enabled. Check the artist, edition and files. Request one album or review selected albums together. Follow existing requests without another charge.
+**Start a request** from the search bar or an album card. A green check marks a library listing or a verified import. Open the album for edition and playback details. Find an album in Lidarr or explicitly search MusicBrainz when enabled. Check the artist, edition and files. Request one album or review selected albums together. Follow existing requests without another charge.
 
-See the [workflow and permissions](docs/request-parity.md), [library scans and player links](docs/media-libraries.md), [watchlists and issues](docs/lists.md), [personal alerts and recovery](docs/member-mail.md) and [milestone evidence and limitations](docs/parity-delivery.md). Upgrading to v0.2.0 requires a [complete backup before schema 10](docs/storage.md).
+See the [workflow and permissions](docs/request-parity.md), [library scans and player links](docs/media-libraries.md), [watchlists and issues](docs/lists.md), [personal alerts and recovery](docs/member-mail.md) and [milestone evidence and limitations](docs/parity-delivery.md).
+
+**Upgrading to v0.3.0** — The redesigned catalog and [user imports](docs/provisioning.md) require schema 11. [Back up the complete data directory](docs/storage.md) with Lidseerr stopped before upgrading. If more than one media server was active, [choose one in Settings](docs/platform.md).
 
 ## Install with Docker Compose
 
-For Linux amd64 or arm64, start with the [v0.2.0 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.2.0), [verify the image](docs/release-verification.md) and follow the [installation guide](docs/installation.md). If the release or evidence is missing, wait for a verified release. From the directory containing the tagged [compose.yaml](compose.yaml), run these commands for a **new** installation.
+For Linux amd64 or arm64, start with the [v0.3.0 release](https://github.com/cryptnetworks/Lidseerr/releases/tag/v0.3.0), [verify the image](docs/release-verification.md) and follow the [installation guide](docs/installation.md). If the release or evidence is missing, wait for a verified release. From the directory containing the tagged [compose.yaml](compose.yaml), run these commands for a **new** installation.
 
 ```sh
 docker compose pull lidseerr
@@ -42,11 +44,11 @@ Run `pnpm init-db` only once. Open [Lidseerr directly on loopback](http://127.0.
 
 ## Connect your library
 
-Use **Setup** to connect Lidarr, Plex, Jellyfin or Navidrome directly. Enter a private IPv4 address and port or use a [shared Docker network](docs/installation.md#music-services-on-a-shared-docker-network). Paste the matching Docker URL (`http://lidarr`, `http://plex`, `http://jellyfin` or `http://navidrome`). Prefer HTTPS when supported. HTTP requires separate approval for each service. Enter the API key or Plex token last. Choose **Test connection**, then select the Lidarr root folder and profiles or the music library to share. **Save** applies each service immediately. All services are optional. **Finish setup** opens Discover.
+Use **Setup** to connect Lidarr and choose one of Plex, Jellyfin or Navidrome. Enter a private IPv4 address and port or use a [shared Docker network](docs/installation.md#music-services-on-a-shared-docker-network). Paste the matching Docker URL (`http://lidarr`, `http://plex`, `http://jellyfin` or `http://navidrome`). Prefer HTTPS when supported. HTTP requires separate approval for each service. Enter the API key or Plex token last. Choose **Test connection**, then select the Lidarr root folder and profiles or the music library to share. **Save** applies each service immediately. All services are optional. **Finish setup** opens Discover.
 
-To change connections later, open **Settings → Services** for Lidarr or the **Plex**, **Jellyfin** or **Navidrome** tab. See the [four-service setup guide](docs/media-libraries.md) for transport requirements, operator controls and disconnect behavior.
+To change connections later, open **Settings → Services** for Lidarr or **Settings → Media Server** for playback. This tab takes the selected server’s name. See the [four-service setup guide](docs/media-libraries.md) for transport requirements, operator controls and disconnect behavior.
 
-Use **People** to generate a one-use invitation, share the code privately and have the recipient select **Use an invitation**. Invitations expire after 24 hours. Administrators can revoke unused codes. Changes to roles, access or invitations require an administrator sign-in within five minutes. Changing someone's access signs them out. Self-demotion and self-disablement are blocked.
+Use **Users → Import Users** to select listeners from the active server or **Users** to generate a one-use invitation, share the code privately and have the recipient select **Use an invitation**. Invitations expire after 24 hours. Administrators can revoke unused codes. Changes to roles, access or invitations require an administrator sign-in within five minutes. Changing someone's access signs them out. Self-demotion and self-disablement are blocked.
 
 | Access | Capabilities |
 | --- | --- |
@@ -65,7 +67,7 @@ Use only libraries intended for **every signed-in user**. Media connections do n
 
 | Variable | Purpose |
 | --- | --- |
-| LIDSEERR_IMAGE | Compose image override. Defaults to `ghcr.io/cryptnetworks/lidseerr:v0.2.0`. Pin the verified digest for repeatable deployments. |
+| LIDSEERR_IMAGE | Compose image override. Defaults to `ghcr.io/cryptnetworks/lidseerr:v0.3.0`. Pin the verified digest for repeatable deployments. |
 | LIDSEERR_DATA | Local persistent directory, default `~/.lidseerr` from source. Compose mounts its private volume at `/data`. |
 | LIDSEERR_BIND | Defaults to `127.0.0.1` from source. Compose uses `0.0.0.0` inside its private bridge only after terminal setup. |
 | PORT | Application port, default 5056. |

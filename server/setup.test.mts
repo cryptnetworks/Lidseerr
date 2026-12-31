@@ -176,7 +176,134 @@ async function fixture(t: test.TestContext) {
   };
 }
 
-test('first setup saves verified choices for each service, masks private fields and survives a database reopen', async (t) => {
+function legacyConnection(db: DatabaseSync, name: 'Plex' | 'Jellyfin') {
+  db.prepare(
+    'INSERT INTO connections(source,scope,version,library,summary,checked) VALUES(?,?,?,?,?,?)',
+  ).run(name, digest(label + name), '1.2.3', '1', 'Music', Date.now());
+}
+
+test('a sole pre-upgrade music share is adopted without setup or another save', async (t) => {
+  const { admin, db, restart, status } = await fixture(t);
+  legacyConnection(db, 'Jellyfin');
+  await restart();
+  assert.deepEqual((await status()).platform, {
+    source: 'Jellyfin',
+    conflict: false,
+    revision: 1,
+  });
+  assert.deepEqual(await admin.ok('libraries'), ['Jellyfin', 'Lidarr']);
+});
+
+test('multiple pre-upgrade libraries stay dormant until the administrator explicitly selects one', async (t) => {
+  const { admin, db, restart, status, selection } = await fixture(t);
+  legacyConnection(db, 'Plex');
+  legacyConnection(db, 'Jellyfin');
+  await restart();
+  const initial = await status();
+  assert.deepEqual(initial.platform, {
+    source: '',
+    conflict: true,
+    revision: 1,
+  });
+  assert.deepEqual(await admin.ok('libraries'), ['Lidarr']);
+  assert.equal((await admin.call('discover', discover)).statusCode, 400);
+  assert.equal(
+    (await admin.call('setup/finish', { revision: String(initial.revision) }))
+      .statusCode,
+    409,
+  );
+  const choice = await selection('Plex');
+  assert.equal((await admin.call('setup/save', choice)).statusCode, 409);
+  assert.equal(
+    (
+      await admin.call('setup/save', {
+        ...choice,
+        activate: 'Jellyfin',
+        share: '1',
+      })
+    ).statusCode,
+    400,
+  );
+  assert.deepEqual(await status(), initial);
+  const saved: SetupStatus = await admin.ok('setup/save', {
+    ...choice,
+    activate: 'Plex',
+    share: '1',
+  });
+  assert.deepEqual(saved.platform, {
+    source: 'Plex',
+    conflict: false,
+    revision: 2,
+  });
+  const dormant = saved.services.find((s) => s.name === 'Jellyfin')!;
+  assert.equal(dormant.active, false);
+  assert.equal(dormant.verified?.selection.library, '1');
+  await restart();
+  assert.deepEqual(await status(), saved);
+  assert.deepEqual(await admin.ok('libraries'), ['Plex', 'Lidarr']);
+});
+
+test('one unavailable legacy provider still requires a choice and cannot be silently replaced', async (t) => {
+  const { db, restart, plex, status, admin } = await fixture(t);
+  legacyConnection(db, 'Plex');
+  legacyConnection(db, 'Jellyfin');
+  plex.scope = digest('temporary-operator-change');
+  await restart();
+  assert.equal((await status()).platform?.conflict, true);
+  assert.deepEqual(await admin.ok('libraries'), ['Lidarr']);
+});
+
+test('retesting an unchanged provider retains its share revision and scheduled scan', async (t) => {
+  const { admin, db, selection } = await fixture(t);
+  const before: SetupStatus = await admin.ok(
+    'setup/save',
+    await selection('Plex'),
+  );
+  db.exec(
+    "INSERT INTO library_sync(source,binding,revision,hours) VALUES ('Plex','fixture','1',6)",
+  );
+  const unchanged: SetupStatus = await admin.ok(
+    'setup/save',
+    await selection('Plex'),
+  );
+  assert.deepEqual(unchanged.platform, before.platform);
+  assert.deepEqual(unchanged.services, before.services);
+  assert.equal(db.prepare('SELECT hours FROM library_sync').get()?.hours, 6);
+  const changed: SetupStatus = await admin.ok(
+    'setup/save',
+    await selection('Plex', '2'),
+  );
+  assert.notDeepEqual(changed.platform, before.platform);
+  assert.equal(db.prepare('SELECT hours FROM library_sync').get(), undefined);
+});
+
+test('a failed switch preserves live access and a successful one revokes previous artwork and scans', async (t) => {
+  const { admin, db, selection, status, state } = await fixture(t);
+  const initial = await admin.ok('setup/save', await selection('Plex'));
+  const media = (await admin.ok('discover', discover)).shelves[0].items[0];
+  const cover = media.art.slice('/api/v1/'.length);
+  db.exec(
+    "INSERT INTO library_sync(source,binding,revision,hours) VALUES ('Plex','fixture','1',6)",
+  );
+  const change = {
+    ...(await selection('Jellyfin')),
+    activate: 'Jellyfin',
+    share: '1',
+  };
+  state.browseFails = true;
+  assert.equal((await admin.call('setup/save', change)).statusCode, 502);
+  state.browseFails = false;
+  assert.deepEqual(await status(), initial);
+  assert.equal((await admin.call(cover)).statusCode, 200);
+  assert.equal(db.prepare('SELECT hours FROM library_sync').get()?.hours, 6);
+  await admin.ok('setup/save', change);
+  assert.equal(db.prepare('SELECT * FROM library_sync').get(), undefined);
+  assert.equal((await admin.call(cover)).statusCode, 404);
+  assert.equal((await admin.call('discover', discover)).statusCode, 400);
+  assert.deepEqual(await admin.ok('libraries'), ['Jellyfin', 'Lidarr']);
+});
+
+test('only one media server is active after verified switching and reopening', async (t) => {
   const { admin, status, selection, restart } = await fixture(t);
   const initial = await status();
   assert.equal(initial.complete, false);
@@ -190,7 +317,28 @@ test('first setup saves verified choices for each service, masks private fields 
   });
   for (const source of ['Lidarr', 'Plex', 'Jellyfin', 'Navidrome'] as const) {
     const data = await selection(source);
-    const updated: SetupStatus = await admin.ok('setup/save', data);
+    const switching = source === 'Jellyfin' || source === 'Navidrome';
+    if (switching) {
+      assert.equal((await admin.call('setup/save', data)).statusCode, 409);
+      assert.equal(
+        (await admin.call('setup/save', { ...data, activate: source }))
+          .statusCode,
+        409,
+      );
+    }
+    const updated: SetupStatus = await admin.ok(
+      'setup/save',
+      switching ? { ...data, activate: source, share: data.library } : data,
+    );
+    if (source !== 'Lidarr') {
+      assert.equal(updated.platform?.source, source);
+      assert.deepEqual(
+        updated.services
+          .filter((s) => s.active && s.name !== 'Lidarr')
+          .map((s) => s.name),
+        [source],
+      );
+    }
     const service = updated.services.find((s) => s.name === source)!;
     assert.equal(service.active, true);
     assert.deepEqual(
@@ -206,7 +354,7 @@ test('first setup saves verified choices for each service, masks private fields 
   });
   assert.equal(final.complete, true);
   assert.equal((await admin.ok('session')).setupPending, false);
-  const sources = ['Plex', 'Jellyfin', 'Navidrome', 'Lidarr'];
+  const sources = ['Navidrome', 'Lidarr'];
   assert.deepEqual(await admin.ok('libraries'), sources);
   await restart();
   assert.deepEqual(await status(), final);

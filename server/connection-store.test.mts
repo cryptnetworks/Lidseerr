@@ -492,7 +492,7 @@ test('the v8 migration keeps the original private credential path and defaults t
     credential,
   );
   migrate(db);
-  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 10);
+  assert.equal(db.prepare('PRAGMA user_version').get()?.user_version, 11);
   assert.equal(
     db.prepare('SELECT publicHost FROM managed_connections').get()?.publicHost,
     '',

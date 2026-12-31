@@ -1,14 +1,15 @@
 // Disposable beta walkthrough. Never load environment integrations, open the
 // operator's database or expose a web endpoint that can change the simulation.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { EventEmitter, once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
+import { mediaScanner } from '../server/catalog-scan.mts';
 import { migrate } from '../server/database.mts';
 import { application } from '../server/server.mts';
-import { rows } from '../server/media.mts';
+import { fields, rows } from '../server/media.mts';
 import type { Read } from '../server/service.mts';
 import type { Write } from '../server/submission.mts';
 import { previewRead } from './preview-catalog.mts';
@@ -19,7 +20,7 @@ export const origin = 'http://' + host + ':' + port;
 const commands =
   'status | down | up | correct | partial | verify | fail | restart | quit';
 
-function fixture() {
+function fixture(artwork: boolean) {
   const transitions = new EventEmitter();
   // Winter Sky by the Canadian Soft Focus, local album 10, Deluxe release 21.
   const state = {
@@ -39,6 +40,26 @@ function fixture() {
   };
   const read: Read = async (route, params) => {
     if (state.offline) throw Error('Simulated Lidarr outage');
+    // Use the local wide concert image for some covers. Exercise both
+    // cropped artwork and missing-art fallbacks without any external calls.
+    if (artwork) {
+      if (route.startsWith('mediacover/'))
+        return readFileSync(new URL('../public/concert.webp', import.meta.url));
+      const images = [{ coverType: 'cover' }];
+      if (route === 'artist' && !params)
+        return rows(await previewRead(route)).map((artist) => {
+          if (artist.id !== 6) return artist;
+          return {
+            ...artist,
+            images: [{ coverType: 'poster' }],
+            lastAlbum: { ...fields(artist.lastAlbum), images },
+          };
+        });
+      if (route === 'album/lookup')
+        return rows(await previewRead(route, params)).map((album) =>
+          album.id === 10 ? { ...album, images } : album,
+        );
+    }
     if (route === 'rootfolder')
       return [
         { id: 1, name: 'Preview music', path: '/synthetic', accessible: true },
@@ -128,7 +149,7 @@ function fixture() {
 
 export async function beta(listen = false, playback = false) {
   const directory = mkdtempSync(join(tmpdir(), 'lidseerr-beta-'));
-  const { state, read, write, transitions } = fixture();
+  const { state, read, write, transitions } = fixture(playback);
   let db: DatabaseSync;
   let app: Awaited<ReturnType<typeof application>>;
   async function start() {
@@ -143,30 +164,70 @@ export async function beta(listen = false, playback = false) {
         write,
       },
       '',
+      [],
       playback
-        ? (['Plex', 'Jellyfin', 'Navidrome'] as const).map((name) => ({
-            name,
-            browse: async (query: string) =>
-              query
-                ? []
-                : [
-                    {
-                      title: 'Recently Added',
-                      items: [
+        ? [
+            {
+              name: 'Plex',
+              defaultId: '1',
+              scope: 'fixture',
+              inspect: async () => ({
+                version: '1.0.0',
+                libraries: [{ id: '1', name: 'Music' }],
+              }),
+              scanner: mediaScanner(
+                'Plex',
+                async () => {
+                  throw Error('No scans in preview');
+                },
+                async () => ({
+                  server: 'fixture',
+                  libraries: [{ id: '1', name: 'Music' }],
+                }),
+                'fixture',
+              ),
+              directory: async () =>
+                ['Alice', 'Joseph', 'Sam', 'Taylor'].map((name, i) => ({
+                  id: String(i + 1),
+                  name,
+                })),
+              connect: () => ({
+                name: 'Plex',
+                browse: async (query: string) =>
+                  query
+                    ? []
+                    : [
                         {
-                          kind: 'album' as const,
-                          id: 'sample',
-                          title: 'Winter Sky',
-                          artist: 'Soft Focus',
-                          year: 2020,
+                          title: 'Recently Added',
+                          items: [
+                            {
+                              kind: 'album' as const,
+                              id: 'sample',
+                              title: 'Library Session',
+                              artist: 'Soft Focus',
+                              year: 2018,
+                            },
+                            ...[15, 13].map((n) => ({
+                              kind: 'album' as const,
+                              id: String(n),
+                              title: n === 15 ? 'Morning Light' : 'Mirror Lake',
+                              artist: n === 15 ? 'Blue Glass' : 'Ash & Elm',
+                              mbid:
+                                n.toString(16).padStart(8, '0') +
+                                '-a58e-42a7-b26e-148c2152e372',
+                              artistMbid:
+                                (n - 9).toString(16).padStart(8, '0') +
+                                '-a58e-42a7-b26e-148c2152e372',
+                            })),
+                          ],
                         },
                       ],
-                    },
-                  ],
-            image: async () => {
-              throw Error('No artwork for this fixture.');
+                image: async () => {
+                  throw Error('No artwork for this fixture.');
+                },
+              }),
             },
-          }))
+          ]
         : [],
     );
     app.get(

@@ -8,6 +8,13 @@ import { ServiceDnsError } from './service-request.mts';
 import { serviceIdentity } from './remote.mts';
 import { inspectLidarr } from './lidarr-setup.mts';
 import { revokeLibrarySync } from './library-sync.mts';
+import { players } from '../shared/platform.mts';
+import {
+  activePlatform,
+  adoptPlatform,
+  platformStatus,
+  setPlatform,
+} from './platform.mts';
 import { maxShares, type Player } from '../shared/library-sync.mts';
 import type {
   ConnectionSettings,
@@ -29,7 +36,7 @@ type Saved = {
   checked: number;
   summary: string;
 };
-const names: Source[] = ['Lidarr', 'Plex', 'Jellyfin', 'Navidrome'];
+const names: Source[] = ['Lidarr', ...players];
 const limits = { config: { rateLimit: { max: 20, timeWindow: 60000 } } };
 const stale = () =>
   new ApiError(
@@ -61,11 +68,19 @@ export function setupRegistry(
       ? row
       : undefined;
   }
-  const libraries = candidates.flatMap((c) => {
-    const id = c.defaultId || current(c.name)?.library;
-    return id ? [c.connect(id)] : [];
+  const ready = candidates.flatMap((client) => {
+    const id = client.defaultId || current(client.name)?.library;
+    return id ? [{ client, id }] : [];
   });
+  adoptPlatform(
+    db,
+    ready.map(({ client }) => client.name),
+  );
+  const libraries = ready
+    .filter(({ client }) => client.name === activePlatform(db))
+    .map(({ client, id }) => client.connect(id));
   function share(name: Player) {
+    if (activePlatform(db) !== name) return;
     const client = candidate(name);
     const row = current(name);
     const selection = client?.defaultId || row?.library;
@@ -85,7 +100,9 @@ export function setupRegistry(
   }
   function status(): SetupStatus {
     const settings = db.prepare('SELECT * FROM settings WHERE id=1').get()!;
+    const platform = platformStatus(db);
     return {
+      platform,
       revision: Number(settings.revision),
       complete: !!settings.setupComplete,
       services: names.map((name) => {
@@ -113,7 +130,9 @@ export function setupRegistry(
           active:
             name === 'Lidarr'
               ? !!lidarr
-              : !removed && !!(row || candidate(name)?.defaultId),
+              : platform.source === name &&
+                !removed &&
+                !!(row || candidate(name)?.defaultId),
           verified: row
             ? {
                 version: row.version,
@@ -339,6 +358,7 @@ export function setupRegistry(
         'metadata',
         'library',
         ...(Object.hasOwn(req.body ?? {}, 'share') ? ['share'] : []),
+        ...(Object.hasOwn(req.body ?? {}, 'activate') ? ['activate'] : []),
       );
       const name = nameOf(data.source);
       const { revision, root, quality, metadata, library } = data;
@@ -367,7 +387,12 @@ export function setupRegistry(
         }
         let summary: string, active: Library | undefined;
         if ('folders' in options) {
-          if (library || data.share !== undefined) throw invalid();
+          if (
+            library ||
+            data.share !== undefined ||
+            data.activate !== undefined
+          )
+            throw invalid();
           summary = [
             label(options.folders, root),
             label(options.quality, quality),
@@ -385,6 +410,18 @@ export function setupRegistry(
             (data.share !== undefined && data.share !== library)
           )
             throw invalid();
+          const platform = platformStatus(db);
+          if (data.activate !== undefined && data.activate !== name)
+            throw invalid();
+          if (
+            (platform.conflict ||
+              (platform.source && platform.source !== name)) &&
+            (data.activate !== name || data.share !== library)
+          )
+            throw new ApiError(
+              409,
+              'Confirm the media server change and shared music selection.',
+            );
           summary = selected
             .map((id) => label(options.libraries, id))
             .join(' · ');
@@ -461,7 +498,21 @@ export function setupRegistry(
               ).run(Number(root), Number(quality), Number(metadata));
             }
             if (staged) files = staged.persist();
-            if (name !== 'Lidarr') revokeLibrarySync(db, name);
+            if (name !== 'Lidarr') {
+              // A recheck with identical access must not revoke invitations or
+              // erase a healthy scan. Explicitly reselecting a revoked share,
+              // rotating credentials or changing libraries starts a new grant.
+              if (
+                !staged &&
+                previous?.scope === destination &&
+                previous.library === library &&
+                previous.version === options.version &&
+                previous.summary === summary &&
+                status().services.some((s) => s.name === name && s.active)
+              )
+                checked = previous.checked;
+              else setPlatform(db, name);
+            }
             recordHealth(
               db,
               name,
@@ -492,7 +543,11 @@ export function setupRegistry(
           lidarr = staged.client;
           runtime.replace(lidarr);
         }
-        if (active) replaceLibrary(active);
+        if (active) {
+          for (const other of players)
+            if (other !== name) runtime.remove(other);
+          replaceLibrary(active);
+        }
         files?.committed();
         return status();
       });
@@ -524,7 +579,20 @@ export function setupRegistry(
           );
         }
         apply = connections.disconnect(name);
-        if (name !== 'Lidarr') revokeLibrarySync(db, name);
+        if (name !== 'Lidarr') {
+          const platform = platformStatus(db);
+          if (
+            platform.source === name ||
+            (platform.conflict &&
+              !players.some(
+                (other) =>
+                  other !== name &&
+                  (candidate(other)?.defaultId || saved(other)),
+              ))
+          )
+            setPlatform(db, '');
+          else revokeLibrarySync(db, name);
+        }
         db.prepare(
           "UPDATE preferences SET defaultSource='',revision=revision+1 WHERE defaultSource=?",
         ).run(name);
@@ -542,9 +610,14 @@ export function setupRegistry(
     app.post('/api/v1/setup/finish', limits, async (req) => {
       authorize(req, 'recent');
       const { revision } = body(req, 'revision');
-      return commit(req, revision, 'finish-setup', () =>
-        db.prepare('UPDATE settings SET setupComplete=1 WHERE id=1').run(),
-      );
+      return commit(req, revision, 'finish-setup', () => {
+        if (platformStatus(db).conflict)
+          throw new ApiError(
+            409,
+            'Choose one media server before finishing setup.',
+          );
+        db.prepare('UPDATE settings SET setupComplete=1 WHERE id=1').run();
+      });
     });
   }
   function metadataProfile() {

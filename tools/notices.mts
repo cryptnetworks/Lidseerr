@@ -58,6 +58,18 @@ for (const path of [
   'web/app.tsx',
   'web/Discover.tsx',
   'web/style.css',
+  'web/seerr.css',
+  'web/Cover.tsx',
+  'web/DiscoverRows.tsx',
+  'web/Requests.tsx',
+  'web/request-discovery.tsx',
+  'web/request-parity.css',
+  'web/Setup.tsx',
+  'web/Settings.tsx',
+  'web/settings.css',
+  'web/platform.css',
+  'web/ImportUsers.tsx',
+  'web/import-users.css',
   ...globSync('web/components/**/*.{tsx,ts,mts,js,jsx,mjs}'),
 ]) {
   assert(

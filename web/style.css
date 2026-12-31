@@ -408,9 +408,6 @@ nav button:hover,
 .popup button:hover {
   background: #374151;
 }
-aside button[aria-current] {
-  background: linear-gradient(to bottom right, #4f46e5, #9333ea);
-}
 header {
   position: fixed;
   z-index: 3;
@@ -420,17 +417,6 @@ header {
   display: flex;
   align-items: center;
   gap: 16px;
-}
-aside nav button:not([aria-current]) {
-  color: var(--dim);
-  font-weight: 500;
-}
-aside nav svg {
-  color: #b5bed1;
-  width: 21px;
-}
-aside nav [aria-current] svg {
-  color: white;
 }
 .scrolled {
   background: #374151cc;
@@ -608,7 +594,6 @@ aside nav [aria-current] svg {
 .discover-top,
 .rail-title,
 .artist-meta,
-.source,
 .loading,
 .notice {
   display: flex;
@@ -633,62 +618,6 @@ aside nav [aria-current] svg {
   font-weight: 600;
   border-color: #818cf880;
   box-shadow: 0 3px 12px #312e8138;
-}
-.request-search {
-  max-width: none;
-  padding: clamp(16px, 2.2vw, 30px);
-  gap: 12px;
-  background: linear-gradient(110deg, #242e43, #20273c 70%, #292950);
-  border: 1px solid #39455f;
-  border-radius: 12px;
-}
-.request-search label {
-  font-size: 18px;
-  font-weight: 650;
-}
-.request-search > div {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  align-items: stretch;
-}
-.request-search input {
-  flex: 1 1 235px;
-  margin: 0;
-  background: #111827;
-  min-height: 44px;
-}
-.request-search button {
-  flex: 1 0 auto;
-  max-width: 100%;
-}
-.request-search button:disabled {
-  cursor: default;
-}
-.request-search p,
-.search-caption {
-  color: #c1cbe1;
-  font-size: 14px;
-}
-.search-caption {
-  margin: 24px 0 12px;
-  overflow-wrap: anywhere;
-}
-@media (min-width: 800px) {
-  .request-search button {
-    flex-grow: 0;
-  }
-}
-
-.source {
-  font-size: 14px;
-  color: var(--dim);
-  gap: 8px;
-  margin-left: auto;
-}
-.source select {
-  margin: 0;
-  width: auto;
 }
 .rail {
   margin: 0 0 26px;
@@ -810,6 +739,13 @@ aside nav [aria-current] svg {
     box-shadow 0.15s,
     transform 0.15s;
 }
+.cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .cover.artist {
   border-radius: 50%;
 }
@@ -884,43 +820,6 @@ aside nav [aria-current] svg {
   box-shadow:
     0 8px 16px #07091677,
     0 0 0 2px #0f172a;
-}
-.card-action {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  padding: 6px;
-  border-radius: 20px;
-  background: #111827e6;
-  border: 1px solid #ffffff40;
-  font-size: 12px;
-  font-weight: 600;
-}
-.card-action svg {
-  width: 17px;
-  height: 17px;
-  stroke-width: 2.4;
-}
-.card-action span {
-  display: none;
-}
-.music-card:is(:hover, :focus-visible) .card-action {
-  background: #4338ca;
-}
-@media (hover: hover) and (min-width: 760px) {
-  .music-card:is(:hover, :focus-visible) .card-action span {
-    display: inline;
-  }
-}
-.cover img {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  inset: 0;
 }
 .music-card:is(:hover, :focus-visible) .cover {
   box-shadow: 0 0 0 3px #818cf8;
@@ -1520,18 +1419,6 @@ body:has(.discovery dialog[open]) {
 }
 .request-policy-note {
   margin-top: 16px;
-}
-.request-emblem {
-  display: grid;
-  place-items: center;
-  width: 54px;
-  height: 54px;
-  background: linear-gradient(130deg, #3730a3, #6d28d9);
-  border-radius: 8px;
-}
-.request-emblem svg {
-  width: 28px;
-  height: 28px;
 }
 .request-line > div:nth-child(2) {
   flex: 1 1 180px;

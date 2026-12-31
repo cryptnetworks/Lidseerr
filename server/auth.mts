@@ -1,3 +1,5 @@
+import { checkClaim, reservedUsername } from './provision.mts';
+import type { setupRegistry } from './setup.mts';
 import { argon2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { profile } from './profile.mts';
 import { overrides, allowed } from './access.mts';
@@ -96,7 +98,10 @@ function addAccount(
   stored: string,
   role: 'listener' | 'admin',
 ) {
-  if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username))
+  if (
+    db.prepare('SELECT 1 FROM users WHERE username=?').get(username) ||
+    reservedUsername(db, username)
+  )
     throw new ApiError(409, 'Username already taken.');
   const result = db
     .prepare('INSERT INTO users(username,password,role) VALUES(?,?,?)')
@@ -133,6 +138,7 @@ export function accounts(
   app: FastifyInstance,
   db: DatabaseSync,
   secure: boolean,
+  setup?: ReturnType<typeof setupRegistry>,
 ) {
   const name = secure ? '__Host-lidseerr' : 'lidseerr-dev';
   const options = {
@@ -273,10 +279,14 @@ export function accounts(
         .get(hash, Date.now())
     )
       throw invalid();
+    const claim = hash
+      ? await checkClaim(db, setup, hash, username)
+      : undefined;
     const stored = await derive(password);
     return transaction(db, () => {
       if (firstAdmin)
         return start(req, reply, claimAdministrator(db, username, stored));
+      const link = claim?.();
       if (
         !db
           .prepare(
@@ -285,7 +295,9 @@ export function accounts(
           .run(hash, Date.now()).changes
       )
         throw invalid();
-      return start(req, reply, addAccount(db, username, stored, 'listener'));
+      const id = addAccount(db, username, stored, 'listener');
+      link?.(id);
+      return start(req, reply, id);
     });
   });
   app.post('/api/v1/login', authLimit, async (req, reply) => {
@@ -352,9 +364,12 @@ export function accounts(
       members: listMembers(db),
       invites: db
         .prepare(
-          'SELECT id,expires FROM invitations WHERE issuer IS NOT NULL AND expires>?',
+          'SELECT i.id,i.expires,p.username,p.source FROM invitations i LEFT JOIN provision_claims p ON p.invitation=i.id WHERE i.issuer IS NOT NULL AND i.expires>?',
         )
-        .all(Date.now()),
+        .all(Date.now())
+        .map(({ id, expires, username, source }) =>
+          username ? { id, expires, username, source } : { id, expires },
+        ),
     };
   });
   app.post('/api/v1/member/create', authLimit, async (req) => {

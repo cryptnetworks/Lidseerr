@@ -36,6 +36,10 @@ export type Holds = {
 
 export type Source = 'Lidarr' | 'Plex' | 'Jellyfin' | 'Navidrome';
 export type Music = {
+  /** Route selections by their origin, even in a merged shelf. */
+  source?: Source;
+  /** Shared catalog listing only. Opening an album verifies edition and track evidence. */
+  library?: Exclude<Source, 'Lidarr'>;
   id: string;
   kind: 'artist' | 'album';
   title: string;
@@ -50,6 +54,8 @@ export type Music = {
   mbid?: string;
   artistMbid?: string;
   localId?: string;
+  /** Playback copy or the sole monitored Lidarr edition, distinct from a release group. */
+  releaseMbid?: string;
   aliases?: string[];
   bio?: string;
   labels?: string[];
@@ -62,7 +68,8 @@ export type Music = {
   rating?: number;
   votes?: number;
   activity?: number;
-  availability?: 'Imported' | 'Partial' | 'Missing' | 'Pending' | 'Approved';
+  availability?:
+    'Imported' | 'Files' | 'Partial' | 'Missing' | 'Pending' | 'Approved';
   releaseDate?: string;
   secondaryTypes?: string[];
 };
@@ -86,6 +93,7 @@ export type AlbumStatus = {
 };
 export type Shelf = { title: string; items: Music[] };
 export type Discovery = {
+  unavailable?: Source[];
   more?: boolean;
   sources: Source[];
   source?: Source;
@@ -124,6 +132,7 @@ export type SetupService = {
   };
 };
 export type SetupStatus = {
+  platform?: import('./platform.mts').PlatformStatus;
   revision: number;
   complete: boolean;
   services: SetupService[];

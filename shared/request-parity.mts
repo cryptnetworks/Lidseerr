@@ -45,6 +45,8 @@ export function selectionBudget() {
   };
 }
 export type Entry = RequestItem & {
+  artistMbid?: string;
+  art?: string;
   transfers?: {
     sender: string;
     recipient: string;
@@ -75,8 +77,8 @@ export type RequestPage = Omit<RequestList, 'items'> & {
 };
 export type RecentRequests = {
   recent: Pick<
-    RequestItem,
-    'id' | 'title' | 'artist' | 'decision' | 'processing'
+    Entry,
+    'id' | 'title' | 'artist' | 'decision' | 'processing' | 'group' | 'art'
   >[];
   pending?: number;
   delivery?: number;

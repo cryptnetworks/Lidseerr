@@ -33,8 +33,11 @@ export function ProfileSettings({ session }: { session: Session }) {
       </dl>
       <div className="row">
         <a href="#requests/mine">{t('My Requests')}</a>
-        {(can(session.user, 'lists') || can(session.user, 'issues')) && (
-          <a href="#lists-issues">{t('Lists & Issues')}</a>
+        {can(session.user, 'lists') && (
+          <a href="#watchlist">{t('Watchlist')}</a>
+        )}
+        {(can(session.user, 'issues') || can(session.user, 'manageIssues')) && (
+          <a href="#issues">{t('Issues')}</a>
         )}
       </div>
       <article>

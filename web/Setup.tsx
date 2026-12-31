@@ -1,9 +1,12 @@
+// Presentation adapted from Seerr Setup and SetupSteps. See docs/platform.md.
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   CheckCircleIcon,
   ChevronRightIcon,
   LockClosedIcon,
   PencilSquareIcon,
+  PlayCircleIcon,
+  RadioIcon,
   SignalIcon,
   MusicalNoteIcon,
   ServerStackIcon,
@@ -26,8 +29,9 @@ import {
   servicePort,
 } from '../shared/service-address.mts';
 import { request } from './api.mts';
-import { maxShares } from '../shared/library-sync.mts';
+import { maxShares, type Player } from '../shared/library-sync.mts';
 import { Readiness } from './Readiness.tsx';
+import { LibrarySync } from './LibrarySync.tsx';
 import {
   address,
   defaults,
@@ -37,6 +41,7 @@ import {
 } from './setup-address.mts';
 import { Button, Alert, LoadingSpinner } from './components/Controls.tsx';
 import './setup-connections.css';
+import './platform.css';
 
 type Check = {
   check: string;
@@ -53,9 +58,10 @@ const description: Record<Source, string> = {
   Navidrome:
     'Share all music visible to a dedicated Navidrome account. Use a key from Players & API keys.',
 };
-const steps = ['Lidarr', 'Media libraries', 'Review'];
+const steps = ['Lidarr', 'Media Server', 'Review'];
 const empty: Selection = { root: '', quality: '', metadata: '', library: '' };
 function status(service: SetupService) {
+  if (service.verified && !service.active) return 'Saved · Inactive';
   return service.verified
     ? 'Verified'
     : service.active
@@ -359,6 +365,7 @@ function Options({
 function Service({
   service,
   session,
+  switchFrom,
   revision,
   onSave,
   check,
@@ -369,6 +376,7 @@ function Service({
 }: {
   service: SetupService;
   session: Session;
+  switchFrom?: string;
   revision: number;
   onSave: (state: SetupStatus) => void;
   check?: Check;
@@ -383,6 +391,7 @@ function Service({
   const [notice, notify] = useState('');
   const [disconnecting, askDisconnect] = useState(false);
   const [sharing, allow] = useState(false);
+  const [changing, consent] = useState(false);
   // Keep the tested address and public approval with the check, never the key.
   const [draft, edit] = useState<string>();
   const editing =
@@ -395,6 +404,7 @@ function Service({
     edit(address);
     setCheck(undefined);
     allow(false);
+    consent(false);
     setValues(empty);
     warn('');
     notify('');
@@ -449,7 +459,12 @@ function Service({
     }
   }
   async function save() {
-    if (!check || busy || (name !== 'Lidarr' && (!sharing || !values.library)))
+    if (
+      !check ||
+      busy ||
+      (switchFrom && !changing) ||
+      (name !== 'Lidarr' && (!sharing || !values.library))
+    )
       return;
     working(true);
     warn('');
@@ -460,6 +475,7 @@ function Service({
         check: check.check,
         ...values,
         ...(sharing && { share: values.library }),
+        ...(switchFrom && changing && { activate: name }),
       });
       reset();
       onSave(result);
@@ -515,6 +531,7 @@ function Service({
         change={(value) => {
           setValues({ ...values, [key]: value });
           allow(false);
+          consent(false);
         }}
       />
     );
@@ -527,7 +544,11 @@ function Service({
         </span>
         <div>
           <h2>{name}</h2>
-          <span className={(editing ? check : verified) ? 'verified' : ''}>
+          <span
+            className={
+              (editing ? check : service.active && verified) ? 'verified' : ''
+            }
+          >
             {editing && check
               ? 'Ready to save'
               : editing && configured
@@ -650,9 +671,12 @@ function Service({
           <h3>Disconnect {name}?</h3>
           <p>
             This disconnects {name} for everyone. Request history stays in
-            Lidseerr. Earlier server settings stay inactive until you reconnect.
-            Revoke the {name === 'Plex' ? 'token' : 'API key'} separately in{' '}
-            {name}.
+            Lidseerr.{' '}
+            {name !== 'Lidarr' &&
+              service.active &&
+              'Scans, player links and pending media invitations will be cleared. '}
+            Earlier server settings stay inactive until you reconnect. Revoke
+            the {name === 'Plex' ? 'token' : 'API key'} separately in {name}.
           </p>
           <div className="connection-buttons">
             <Button
@@ -719,6 +743,7 @@ function Service({
                             if (e.target.checked) ids.add(library.id);
                             else ids.delete(library.id);
                             allow(false);
+                            consent(false);
                             setValues({
                               ...values,
                               library: [...ids].sort().join(','),
@@ -745,10 +770,38 @@ function Service({
                   required
                   checked={sharing}
                   disabled={busy || !values.library}
-                  onChange={(e) => allow(e.target.checked)}
+                  onChange={(e) => {
+                    allow(e.target.checked);
+                    consent(false);
+                  }}
                 />
                 Share this music with every signed-in Lidseerr user.
               </label>
+              {!switchFrom &&
+                service.active &&
+                (editing || values.library !== verified?.selection.library) && (
+                  <p className="hint">
+                    Replacing credentials or changing the shared library clears
+                    scans, player links and pending media invitations.
+                  </p>
+                )}
+              {switchFrom && (
+                <label className="confirm-sharing platform-switch">
+                  <input
+                    type="checkbox"
+                    checked={changing}
+                    disabled={busy || !sharing}
+                    required
+                    onChange={(e) => consent(e.target.checked)}
+                  />
+                  <span>
+                    Use {name} as the only media server. This replaces{' '}
+                    {switchFrom} for everyone. Existing accounts and requests
+                    stay in Lidseerr. Previous scans, player links and pending
+                    provider invitations will be cleared.
+                  </span>
+                </label>
+              )}
             </>
           )}
           <div className="row">
@@ -759,10 +812,14 @@ function Service({
                 busy ||
                 ('folders' in options
                   ? !(values.root && values.quality && values.metadata)
-                  : !sharing || !values.library)
+                  : !sharing || !values.library || (!!switchFrom && !changing))
               }
             >
-              {busy ? 'Saving…' : 'Save ' + name}
+              {busy
+                ? 'Saving…'
+                : switchFrom
+                  ? 'Switch to ' + name
+                  : 'Save ' + name}
             </Button>
             <Button disabled={busy} onClick={() => reset()}>
               Cancel
@@ -783,7 +840,8 @@ type SetupProps = {
   session: Session;
   done?: (invite: boolean) => void;
   initialSource?: Source;
-  panel?: Source;
+  panel?: 'Lidarr' | 'Media Server';
+  onPlatformChanged?: (source: Player | '') => void;
 };
 
 export function Setup(props: SetupProps) {
@@ -791,7 +849,118 @@ export function Setup(props: SetupProps) {
   return <SetupFlow key={props.panel ?? 'wizard'} {...props} />;
 }
 
-function SetupFlow({ initialSource, session, done, panel }: SetupProps) {
+function SetupStep({
+  index,
+  step,
+  busy,
+  navigate,
+}: {
+  index: number;
+  step: number;
+  busy: boolean;
+  navigate: (n: number) => void;
+}) {
+  const active = step === index;
+  return (
+    <li>
+      <Button
+        aria-current={active ? 'step' : undefined}
+        disabled={busy}
+        onClick={() => navigate(index)}
+      >
+        <span>{index + 1}</span>
+        {steps[index]}
+      </Button>
+      {index !== steps.length - 1 && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 22 80"
+          fill="none"
+          preserveAspectRatio="none"
+        >
+          <path
+            d="M0 -2L20 40L0 82"
+            vectorEffect="non-scaling-stroke"
+            stroke="currentColor"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
+    </li>
+  );
+}
+
+function PickServer({
+  state,
+  busy,
+  choose,
+}: {
+  state: SetupStatus;
+  busy: boolean;
+  choose: (source: Source) => void;
+}) {
+  const source = state.platform?.source;
+  return (
+    <section className="platform-choice">
+      <h2>Choose your media server</h2>
+      <p>
+        One server supplies your music library and users. Lidarr handles
+        requests.
+      </p>
+      {source && (
+        <p>
+          <strong>{source}</strong> stays selected until you test and save a
+          replacement.
+        </p>
+      )}
+      <div className="platform-grid">
+        {state.services
+          .filter((s) => s.name !== 'Lidarr')
+          .map((s) => (
+            <Button
+              key={s.name}
+              aria-label={s.name}
+              disabled={busy}
+              onClick={() => choose(s.name)}
+            >
+              <span className={'service-logo ' + s.name}>
+                {s.name === 'Plex' ? (
+                  <PlayCircleIcon aria-hidden="true" />
+                ) : s.name === 'Jellyfin' ? (
+                  <RadioIcon aria-hidden="true" />
+                ) : (
+                  <MusicalNoteIcon aria-hidden="true" />
+                )}
+              </span>
+              <span>
+                <strong>{s.name}</strong>
+                <small>
+                  {s.active
+                    ? 'Connected'
+                    : source === s.name
+                      ? 'Selected'
+                      : s.verified
+                        ? 'Saved · Inactive'
+                        : s.configured
+                          ? 'Ready to test'
+                          : 'Not connected'}
+                </small>
+              </span>
+              <ChevronRightIcon aria-hidden="true" />
+            </Button>
+          ))}
+      </div>
+    </section>
+  );
+}
+
+function SetupFlow({
+  initialSource,
+  session,
+  done,
+  panel,
+  onPlatformChanged,
+}: SetupProps) {
   const [check, setCheck] = useState<Check>();
   const [state, set] = useState<SetupStatus>();
   const [step, go] = useState(
@@ -799,7 +968,8 @@ function SetupFlow({ initialSource, session, done, panel }: SetupProps) {
   );
   const [busy, working] = useState(false);
   const [error, warn] = useState('');
-  const [selected, choose] = useState<Source>('Plex');
+  const [selected, choose] = useState<Source>();
+  const media = panel ? panel === 'Media Server' : step === 1;
   function load(preferred = initialSource) {
     warn('');
     setCheck(undefined);
@@ -810,9 +980,7 @@ function SetupFlow({ initialSource, session, done, panel }: SetupProps) {
         set(result);
         choose(
           (preferred !== 'Lidarr' ? preferred : undefined) ??
-            result.services.find((s) => s.name !== 'Lidarr' && s.configured)
-              ?.name ??
-            'Plex',
+            (result.platform?.source || undefined),
         );
       })
       .catch(() => warn('Setup is unavailable.'))
@@ -840,8 +1008,10 @@ function SetupFlow({ initialSource, session, done, panel }: SetupProps) {
     warn('');
     window.scrollTo(0, 0);
   }
+  const selectedService = state?.platform?.source;
+  const conflict = state?.platform?.conflict;
   const service = state?.services.find(
-    (s) => s.name === (panel ?? (step === 0 ? 'Lidarr' : selected)),
+    (s) => s.name === (media ? selected : 'Lidarr'),
   );
   const feedback = error ? (
     <Alert>
@@ -853,94 +1023,147 @@ function SetupFlow({ initialSource, session, done, panel }: SetupProps) {
   ) : !state ? (
     <LoadingSpinner label="Loading settings…" />
   ) : null;
-  const details = state && service && (
-    <Service
-      key={service.name}
-      service={service}
-      session={session}
-      busy={busy}
-      check={check}
-      setCheck={setCheck}
-      reload={() => load(service.name)}
-      working={working}
-      revision={state.revision}
-      onSave={set}
-    />
+  const details = state && (
+    <>
+      {media && conflict && (
+        <Alert>
+          Several media servers were previously connected. Playback and user
+          imports are paused. Test and save one server to continue. Other
+          connections stay saved and inactive.
+        </Alert>
+      )}
+      {media && !selected && (
+        <PickServer state={state} busy={busy} choose={choose} />
+      )}
+      {media && selected && (
+        <div className="platform-heading">
+          <span>
+            {selectedService && selectedService !== selected
+              ? 'Current media server · ' + selectedService
+              : 'Media Server'}
+          </span>
+          <Button disabled={busy || !!check} onClick={() => choose(undefined)}>
+            Change server
+          </Button>
+        </div>
+      )}
+      {service && (
+        <Service
+          key={service.name}
+          service={service}
+          session={session}
+          busy={busy}
+          check={check}
+          setCheck={setCheck}
+          reload={() => load(service.name)}
+          working={working}
+          revision={state.revision}
+          switchFrom={
+            media && selectedService !== selected
+              ? conflict
+                ? 'previous connections'
+                : selectedService
+              : undefined
+          }
+          onSave={(next) => {
+            set(next);
+            onPlatformChanged?.(next.platform?.source ?? '');
+          }}
+        />
+      )}
+    </>
   );
   if (panel)
     return (
       <div className="setup setup-panel">
         {feedback}
         {details}
+        {media &&
+          state &&
+          service?.active &&
+          selected === selectedService &&
+          !check && (
+            <div className="platform-tools">
+              <LibrarySync key={state.revision} session={session} />
+              <h2>{service.name} Users</h2>
+              <p>
+                Open Users and choose Import Users to invite listeners from{' '}
+                {service.name}. They sign in with their own Lidseerr passwords.
+              </p>
+              <a href="#users">
+                <UserPlusIcon aria-hidden="true" />
+                Manage Users
+              </a>
+            </div>
+          )}
       </div>
     );
   return (
     <div className="setup">
       <h1>Setup</h1>
-      {state && <Readiness session={session} key={state.revision} />}
-      <p>
-        Connect your music services. You can skip a service and return here
-        later.
-      </p>
-      <div className="setup-steps">
-        {steps.map((label, i) => (
-          <Button
-            key={label}
-            aria-current={step === i ? 'step' : undefined}
-            disabled={busy || !!check}
-            onClick={() => navigate(i)}
-          >
-            <span>{i + 1}</span>
-            {label}
-          </Button>
-        ))}
-      </div>
+      <nav aria-label="Setup progress">
+        <ol className="setup-steps">
+          {steps.map((label, i) => (
+            <SetupStep
+              key={label}
+              index={i}
+              step={step}
+              busy={busy || !!check}
+              navigate={navigate}
+            />
+          ))}
+        </ol>
+      </nav>
       {feedback}
       {state && (
         <>
-          {step === 1 && (
-            <div className="provider-list">
-              {state.services.slice(1).map((s) => (
-                <Button
-                  key={s.name}
-                  disabled={busy || !!check}
-                  aria-pressed={selected === s.name}
-                  onClick={() => choose(s.name)}
-                >
-                  <strong>{s.name}</strong>
-                  <small>{status(s)}</small>
-                </Button>
-              ))}
-            </div>
-          )}
-          {step !== 2 && details}
-          {step === 2 && (
+          {step !== 2 ? (
+            details
+          ) : (
             <article className="setup-summary">
               <h2>Review connections</h2>
               <p>
-                Only saved changes apply. Active libraries are shared with all
-                signed-in users.
+                Albums from the selected media server appear alongside music you
+                can request through Lidarr.
               </p>
-              {state.services.map((s) => (
-                <Button
-                  key={s.name}
-                  disabled={busy || !!check}
-                  onClick={() => {
-                    if (s.name !== 'Lidarr') choose(s.name);
-                    navigate(s.name === 'Lidarr' ? 0 : 1);
-                  }}
-                >
+              {state.services
+                .filter(
+                  (s) => s.name === 'Lidarr' || s.name === selectedService,
+                )
+                .map((s) => (
+                  <Button
+                    key={s.name}
+                    disabled={busy || !!check}
+                    onClick={() => {
+                      if (s.name !== 'Lidarr') choose(s.name);
+                      navigate(s.name === 'Lidarr' ? 0 : 1);
+                    }}
+                  >
+                    <span>
+                      <strong>{s.name}</strong>
+                      <small>{s.verified?.summary || status(s)}</small>
+                    </span>
+                    {s.active && <CheckCircleIcon className="verified" />}
+                    <ChevronRightIcon />
+                  </Button>
+                ))}
+              {!selectedService && (
+                <Button disabled={busy} onClick={() => navigate(1)}>
                   <span>
-                    <strong>{s.name}</strong>
-                    <small>{s.verified?.summary || status(s)}</small>
+                    <strong>Media Server</strong>
+                    <small>
+                      {conflict
+                        ? 'Choose one server before continuing'
+                        : 'Optional · Connect a server'}
+                    </small>
                   </span>
-                  {s.verified && <CheckCircleIcon className="verified" />}
                   <ChevronRightIcon />
                 </Button>
-              ))}
+              )}
+              <Readiness session={session} />
               <p>
-                Invite listeners from People. Each invitation works once and
-                expires in 24 hours.
+                Invite listeners or import accounts from your media server in
+                Users.
               </p>
             </article>
           )}
@@ -960,21 +1183,20 @@ function SetupFlow({ initialSource, session, done, panel }: SetupProps) {
                 disabled={busy || !!check}
                 onClick={() => navigate(step + 1)}
               >
-                Continue
-                <ChevronRightIcon />
+                Continue <ChevronRightIcon />
               </Button>
             ) : (
               <>
                 <Button
-                  disabled={busy || !!check}
+                  disabled={busy || !!check || conflict}
                   onClick={() => void finish(true)}
                 >
                   <UserPlusIcon />
-                  {state.complete ? 'Go to People' : 'Finish and open People'}
+                  {state.complete ? 'Go to Users' : 'Finish and open Users'}
                 </Button>
                 <Button
                   className="primary"
-                  disabled={busy || !!check}
+                  disabled={busy || !!check || conflict}
                   onClick={() => void finish(false)}
                 >
                   {state.complete ? 'Open Discover' : 'Finish setup'}

@@ -4,11 +4,12 @@ import {
   CheckIcon,
   InboxIcon,
   QueueListIcon,
-  MusicalNoteIcon,
+  FunnelIcon,
   PlusIcon,
   BellIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
+import { Cover } from './Cover.tsx';
 import { request } from './api.mts';
 import { translate as t } from './locale.mts';
 import { can } from '../shared/access.mts';
@@ -591,7 +592,15 @@ function RequestCard({
     <article className="request-card">
       <div className="request-line">
         <div className="request-emblem">
-          <MusicalNoteIcon />
+          <Cover
+            item={{
+              kind: 'album',
+              id: String(entry.id),
+              mbid: entry.group,
+              title: entry.title,
+              art: entry.art,
+            }}
+          />
         </div>
         <div>
           <small>
@@ -605,7 +614,15 @@ function RequestCard({
                   : 'Your request',
             ].join(' · ')}
           </small>
-          <h2>{entry.title}</h2>
+          <h2>
+            {entry.artistMbid ? (
+              <a href={'#discover/' + entry.artistMbid + '/' + entry.group}>
+                {entry.title}
+              </a>
+            ) : (
+              entry.title
+            )}
+          </h2>
           <p>{entry.artist}</p>
         </div>
         <div className="request-stage">
@@ -809,87 +826,101 @@ function RequestList(props: ListProps) {
           <Button onClick={clearRequest}>Show all</Button>
         </div>
       ) : (
-        <form
-          className="request-filters"
-          onSubmit={(e) => {
-            e.preventDefault();
-            update({ query: query.trim() });
-          }}
-        >
-          {filters.requester && (
-            <Button onClick={() => update({ requester: '' })}>
-              Clear member #{filters.requester} filter
-            </Button>
-          )}
-          <label>
-            {t('Find requests')}
-            <input
-              type="search"
-              maxLength={100}
-              placeholder={
-                view === 'mine'
-                  ? 'Album, artist or ID'
-                  : 'Album, artist, requester or ID'
-              }
-              value={query}
-              onChange={(e) => type(e.target.value)}
-            />
-          </label>
-          <label>
-            Release
-            <select
-              value={filters.kind}
-              onChange={(e) => update({ kind: e.target.value })}
-            >
-              <option value="">All</option>
-              <option value="Album">Albums</option>
-              <option value="EP">EPs</option>
-            </select>
-          </label>
-          {view !== 'review' && (
-            <label>
-              Status
-              <select
-                value={filters.state}
-                onChange={(e) => update({ state: e.target.value })}
-              >
-                <option value="">All statuses</option>
-                {Object.entries({ ...decisions, ...progress })
-                  .filter(
-                    ([value]) => view !== 'delivery' || !(value in decisions),
-                  )
-                  .map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {t(label)}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          )}
-          <label>
-            Sort
-            <select
-              value={filters.sort}
-              onChange={(e) => update({ sort: e.target.value })}
-            >
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-              <option value="title">Album</option>
-              <option value="artist">Artist</option>
-              {view !== 'mine' && <option value="requester">Requester</option>}
-              {view !== 'review' && <option value="state">Status</option>}
-            </select>
-          </label>
-          <Button type="submit">{t('Search')}</Button>
-          <Button
-            onClick={() => {
-              type('');
-              set(initial);
+        <details className="request-filter-menu">
+          <summary>
+            <FunnelIcon />
+            {t('Filters')}
+            {(filters.query ||
+              filters.requester ||
+              filters.state ||
+              filters.kind ||
+              filters.sort !== initial.sort) &&
+              ' • Active'}
+          </summary>
+          <form
+            className="request-filters"
+            onSubmit={(e) => {
+              e.preventDefault();
+              update({ query: query.trim() });
             }}
           >
-            {t('Reset')}
-          </Button>
-        </form>
+            {filters.requester && (
+              <Button onClick={() => update({ requester: '' })}>
+                Clear member #{filters.requester} filter
+              </Button>
+            )}
+            <label>
+              {t('Find requests')}
+              <input
+                type="search"
+                maxLength={100}
+                placeholder={
+                  view === 'mine'
+                    ? 'Album, artist or ID'
+                    : 'Album, artist, requester or ID'
+                }
+                value={query}
+                onChange={(e) => type(e.target.value)}
+              />
+            </label>
+            <label>
+              Release
+              <select
+                value={filters.kind}
+                onChange={(e) => update({ kind: e.target.value })}
+              >
+                <option value="">All</option>
+                <option value="Album">Albums</option>
+                <option value="EP">EPs</option>
+              </select>
+            </label>
+            {view !== 'review' && (
+              <label>
+                Status
+                <select
+                  value={filters.state}
+                  onChange={(e) => update({ state: e.target.value })}
+                >
+                  <option value="">All statuses</option>
+                  {Object.entries({ ...decisions, ...progress })
+                    .filter(
+                      ([value]) => view !== 'delivery' || !(value in decisions),
+                    )
+                    .map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {t(label)}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+            <label>
+              Sort
+              <select
+                value={filters.sort}
+                onChange={(e) => update({ sort: e.target.value })}
+              >
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="title">Album</option>
+                <option value="artist">Artist</option>
+                {view !== 'mine' && (
+                  <option value="requester">Requester</option>
+                )}
+                {view !== 'review' && <option value="state">Status</option>}
+              </select>
+            </label>
+            <Button type="submit">{t('Search')}</Button>
+            <Button
+              onClick={() => {
+                type('');
+                set(initial);
+              }}
+            >
+              {t('Reset')}
+            </Button>
+          </form>
+        </details>
       )}
       <Results
         {...props}
@@ -985,12 +1016,14 @@ function Results({
               </p>
               {view === 'mine' ? (
                 <>
-                  <p>{allowance(data.quota)}</p>
-                  <Budgets budgets={data.budgets} reset={data.reset} />
-                  <p>
-                    Withdrawn and declined requests count until their windows
-                    expire. Following is free.
-                  </p>
+                  <details className="request-limits">
+                    <summary>{allowance(data.quota)}</summary>
+                    <Budgets budgets={data.budgets} reset={data.reset} />
+                    <p>
+                      Withdrawn and declined requests count until their windows
+                      expire. Following is free.
+                    </p>
+                  </details>
                 </>
               ) : view === 'review' ? (
                 <p>Lidarr checks the approved album again before delivery.</p>
@@ -1143,7 +1176,7 @@ function Policy({ session, accountsChanged }: PolicyProps) {
           <article>
             <h2>Rolling seven-day limit</h2>
             <p>
-              Set the default for members without a personal limit in People.
+              Set the default for members without a personal limit in Users.
               Leave it blank for unlimited requests or use zero to pause new
               requests. Existing requests can still be followed.
             </p>

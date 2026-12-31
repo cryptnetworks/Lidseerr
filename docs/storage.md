@@ -2,9 +2,11 @@
 
 ## Installation and upgrades
 
-Run one Lidseerr process with its SQLite files on local storage. Use `pnpm init-db` once for a new installation. A missing database stops startup. Before upgrading from schemas 1–9, stop the application and back up the complete private data directory. Startup migrates the database to schema 10, preserving accounts, session digests, invitations, requests, holds and audit events. Review [event expiry](audit.md) before the first run.
+Run one Lidseerr process with its SQLite files on local storage. Use `pnpm init-db` once for a new installation. A missing database stops startup. Before upgrading from schemas 1–10, stop the application and back up the complete private data directory. Startup migrates the database to schema 11, preserving accounts, session digests, invitations, requests, holds and audit events. Review [event expiry](audit.md) before the first run.
 
-Schema 10 adds role defaults, per-member permissions, profile and layout preferences, request rules, edition guards, queue estimates, transfer history, watchlists, restrictions, issue threads, personal alerts, account email, job controls and per-library scan indexes. The migration preserves existing requests. It does not enable account email, media scans, new delivery targets or additional network permissions. Schema 10 requires this build or a later compatible one. Before rollback, restore both the old database and its matching credential files.
+Schema 11 adds a [single playback selection](platform.md), pending user invitations bound to the selected server and provider identity links for [imported users](provisioning.md). On startup the server checks persisted and operator-configured libraries. Multiple selections require an administrator decision. No accounts are automatically linked or imported.
+
+Schema 10 adds role defaults, per-member permissions, profile and layout preferences, request rules, edition guards, queue estimates, transfer history, watchlists, restrictions, issue threads, personal alerts, account email, job controls and per-library scan indexes. The migration preserves existing requests. It does not enable account email, media scans, new delivery targets or additional network permissions. Use an image compatible with the stored schema. Before rollback, restore both the old database and its matching credential files.
 
 Schema 9 adds `managed_connections.publicHost` for the exact approved public HTTPS domain and `metadata_settings.search` for optional MusicBrainz search. The migration leaves the domain empty and search disabled. Existing grants, private connections and artist and album metadata choices stay unchanged. To return to schema 8, restore the complete pre-upgrade snapshot with the previous build.
 

@@ -1,0 +1,206 @@
+/* Adapted from Seerr Setup and SetupSteps. See docs/platform.md. */
+.setup > nav {
+  margin-top: 0;
+  display: block;
+}
+.setup .setup-steps {
+  display: flex;
+  gap: 0;
+  border: 1px solid #4b5563;
+  border-radius: 0.375rem;
+  background: rgb(31 41 55 / 0.5);
+  padding: 0;
+  margin: 1.5rem 0;
+  list-style: none;
+}
+.setup-steps > li {
+  position: relative;
+  flex: 1;
+}
+.setup .setup-steps button {
+  display: flex;
+  flex-direction: row;
+  gap: 1rem;
+  width: 100%;
+  padding: 1rem 1.5rem;
+  border: 0;
+  color: #d1d5db;
+  font-weight: 500;
+  font-size: 0.875rem;
+}
+.setup .setup-steps button:disabled {
+  opacity: 0.85;
+  cursor: default;
+}
+.setup .setup-steps button:hover {
+  color: white;
+}
+.setup .setup-steps span {
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 2px solid #6b7280;
+  background: transparent;
+  font-size: 1.125rem;
+}
+.setup .setup-steps [aria-current] {
+  color: #a5b4fc;
+}
+.setup .setup-steps [aria-current] span {
+  border-color: #818cf8;
+  color: inherit;
+  background: transparent;
+}
+.setup-steps li > svg {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 100%;
+  width: 1.25rem;
+  color: #4b5563;
+  pointer-events: none;
+}
+.setup .service-config,
+.setup .setup-summary {
+  background: rgb(31 41 55 / 0.6);
+  border-color: #374151;
+  border-radius: 0.375rem;
+}
+.platform-tools h2 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin-block: 2.5rem 0.5rem;
+  line-height: 2rem;
+}
+.platform-tools > p {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: #9ca3af;
+  max-width: 56rem;
+}
+.platform-tools > a {
+  min-height: 2.75rem;
+  margin-top: 0.5rem;
+}
+.platform-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+  font-weight: 700;
+  font-size: 1.5rem;
+  line-height: 2rem;
+}
+.platform-choice {
+  display: block;
+  padding: 1rem 0;
+}
+.platform-choice p {
+  margin-top: 0.5rem;
+  color: #d1d5db;
+  font-size: 0.875rem;
+}
+.platform-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+.platform-grid button {
+  padding: 1.25rem 0.875rem;
+  gap: 1rem;
+  background: #1f2937;
+  text-align: left;
+}
+.platform-grid button:hover {
+  background: #374151;
+  border-color: #818cf8;
+}
+.platform-grid .service-logo {
+  flex-shrink: 0;
+}
+.platform-grid strong {
+  display: block;
+  font-size: 1rem;
+}
+.platform-grid small {
+  display: block;
+  color: #9ca3af;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  margin-top: 0.25rem;
+}
+.platform-grid button > svg {
+  margin-left: auto;
+  color: #9ca3af;
+}
+.platform-reminder,
+.platform-switch {
+  padding: 1rem;
+  border-radius: 0.375rem;
+  color: #fde68a;
+  background: rgb(120 53 15 / 0.3);
+}
+.platform-reminder a {
+  color: inherit;
+  text-decoration: underline;
+}
+.platform-needed {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 1rem;
+  height: 1rem;
+  font-size: 0.75rem;
+  color: #111827;
+  background: #fbbf24;
+}
+@media (max-width: 1040px) {
+  .platform-grid {
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+  }
+  .platform-grid button {
+    padding: 0.875rem;
+  }
+}
+@media (max-width: 760px) {
+  .platform-tools h2 {
+    font-size: 1.5rem;
+    font-weight: 700;
+    margin-block: 2.5rem 0.5rem;
+    line-height: 2rem;
+  }
+  .platform-tools > p {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: #9ca3af;
+    max-width: 56rem;
+  }
+  .platform-tools > a {
+    min-height: 2.75rem;
+    margin-top: 0.5rem;
+  }
+  .platform-heading {
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+  }
+  .setup .setup-steps {
+    flex-direction: column;
+  }
+  .setup-steps li + li {
+    border-top: 1px solid #4b5563;
+  }
+  .setup-steps li > svg {
+    display: none;
+  }
+  .setup .setup-steps button {
+    padding: 0.75rem 1rem;
+  }
+  .setup .setup-steps span {
+    height: 2rem;
+    width: 2rem;
+    font-size: 1rem;
+  }
+}

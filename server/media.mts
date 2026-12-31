@@ -1,7 +1,12 @@
+import { providerDirectory } from './provision-directory.mts';
 import { createHash } from 'node:crypto';
 import type { Source, Music, Shelf } from '../shared/contracts.mts';
 import { maxShares } from '../shared/library-sync.mts';
-import { mediaScanner } from './catalog-scan.mts';
+import {
+  mediaScanner,
+  albumIdentity,
+  artistIdentity,
+} from './catalog-scan.mts';
 import {
   canonicalNamedAddress,
   serviceDestination,
@@ -35,6 +40,8 @@ export const year = (x: unknown) =>
     : undefined;
 export const shelf = (title: string, items: Music[]) => ({ title, items });
 function album(
+  name: Provider,
+  row: Fields,
   id: unknown,
   title: unknown,
   artist: unknown,
@@ -42,19 +49,29 @@ function album(
   date: unknown,
   art: unknown,
 ): Music {
+  const ref = albumIdentity(name, row);
   return {
     kind: 'album',
+    mbid: ref.groupId || undefined,
+    artistMbid: ref.artist || undefined,
+    releaseMbid: ref.releaseId || undefined,
     id: safeId(id),
     title: text(title),
     artist: text(artist),
-    artistId: safeId(artistId),
+    artistId: safeId(artistId) || ref.artistId,
     year: year(date),
     art: safeId(art),
   };
 }
-function musician(id: unknown, name: unknown, art: unknown): Music {
+function musician(
+  id: unknown,
+  name: unknown,
+  art: unknown,
+  mbid?: string,
+): Music {
   return {
     kind: 'artist',
+    mbid: mbid || undefined,
     id: safeId(id),
     title: text(name),
     art: safeId(art),
@@ -226,6 +243,7 @@ export function mediaLibrary(
         const data = fields(
           (
             await get(path, {
+              includeGuids: '1',
               'X-Plex-Container-Start': '0',
               'X-Plex-Container-Size': artist ? '200' : '40',
               ...(artist
@@ -248,6 +266,8 @@ export function mediaLibrary(
         )
         .map((r) =>
           album(
+            name,
+            r,
             r.ratingKey,
             r.title,
             r.parentTitle,
@@ -264,11 +284,19 @@ export function mediaLibrary(
               (r.librarySectionID == null ||
                 String(r.librarySectionID) === section),
           )
-          .map((r) => musician(r.ratingKey, r.title, r.ratingKey));
+          .map((r) =>
+            musician(
+              r.ratingKey,
+              r.title,
+              r.ratingKey,
+              artistIdentity(name, r),
+            ),
+          );
     } else if (name === 'Jellyfin') {
       const args = {
         ParentId: section,
         Recursive: 'true',
+        Fields: 'ProviderIds',
         Limit: artist ? '200' : '40',
         ...(query
           ? { SearchTerm: query }
@@ -287,6 +315,8 @@ export function mediaLibrary(
           ? r.AlbumArtists[0]
           : undefined;
         return album(
+          name,
+          r,
           r.Id,
           r.Name,
           r.AlbumArtist ?? credit?.Name,
@@ -297,7 +327,7 @@ export function mediaLibrary(
       });
       if (query)
         artists = rows((await get('Artists/AlbumArtists', args)).Items).map(
-          (r) => musician(r.Id, r.Name, r.Id),
+          (r) => musician(r.Id, r.Name, r.Id, artistIdentity(name, r)),
         );
     } else {
       if (artist) {
@@ -306,6 +336,8 @@ export function mediaLibrary(
         );
         albums = rows(data.album ?? []).map((r) =>
           album(
+            name,
+            r,
             r.id,
             r.name,
             r.artist ?? data.name,
@@ -326,10 +358,19 @@ export function mediaLibrary(
           ).searchResult3,
         );
         albums = rows(data.album ?? []).map((r) =>
-          album(r.id, r.name, r.artist, r.artistId, r.year, r.coverArt),
+          album(
+            name,
+            r,
+            r.id,
+            r.name,
+            r.artist,
+            r.artistId,
+            r.year,
+            r.coverArt,
+          ),
         );
         artists = rows(data.artist ?? []).map((r) =>
-          musician(r.id, r.name, r.coverArt),
+          musician(r.id, r.name, r.coverArt, artistIdentity(name, r)),
         );
       } else {
         const data = fields(
@@ -337,7 +378,16 @@ export function mediaLibrary(
             .albumList2,
         );
         albums = rows(data.album ?? []).map((r) =>
-          album(r.id, r.name, r.artist, r.artistId, r.year, r.coverArt),
+          album(
+            name,
+            r,
+            r.id,
+            r.name,
+            r.artist,
+            r.artistId,
+            r.year,
+            r.coverArt,
+          ),
         );
       }
     }
@@ -350,7 +400,12 @@ export function mediaLibrary(
           !artists.some((a) => a.id === item.artistId)
         )
           artists.push(
-            musician(item.artistId, item.artist, nav ? '' : item.artistId),
+            musician(
+              item.artistId,
+              item.artist,
+              nav ? '' : item.artistId,
+              item.artistMbid,
+            ),
           );
     }
     return [
@@ -379,6 +434,7 @@ export type MediaCandidate = {
   inspect: () => Promise<{ version: string; libraries: Choice[] }>;
   connect: (id: string) => Library;
   scanner?: ReturnType<typeof mediaScanner>;
+  directory?: ReturnType<typeof providerDirectory>;
 };
 
 function versionNumber(raw: unknown) {
@@ -410,7 +466,7 @@ export function candidate(
   timeout?: () => number,
   publicHost = '',
 ): MediaCandidate {
-  const { get } = client(name, url, key, http, timeout, publicHost);
+  const { get, send } = client(name, url, key, http, timeout, publicHost);
   const defaultId = libraryId(name, section);
   if (section && !defaultId) throw Error('Invalid library ID for ' + name);
   const scope = mediaScope(name, url, publicHost);
@@ -488,6 +544,7 @@ export function candidate(
     scope,
     defaultId,
     scanner: mediaScanner(name, get, inspect, key),
+    directory: providerDirectory(name, send, key),
     async inspect() {
       try {
         const { version, libraries } = await inspect();

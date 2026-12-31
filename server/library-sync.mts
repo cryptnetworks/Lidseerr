@@ -8,6 +8,7 @@ import type {
   SyncStatus,
 } from '../shared/library-sync.mts';
 import { publicServiceHost } from '../shared/service-address.mts';
+import { activePlatform } from './platform.mts';
 import { ApiError, body } from './auth.mts';
 import { token, transaction } from './database.mts';
 import { titleDigest, type CatalogAlbum } from './catalog-scan.mts';
@@ -146,6 +147,40 @@ function ticket(
   if (context.links.size > 1024)
     context.links.delete(context.links.keys().next().value!);
   return base + '/open/' + key;
+}
+
+// Small listing badges do not assert playback. Read a single bounded set of
+// IDs from a current scan, without issuing provider calls while rendering.
+export function indexedListings(
+  db: DatabaseSync,
+  source: Player,
+  items: Music[],
+) {
+  const hits = new Set<string>();
+  const share = contexts.get(db)?.setup.share(source);
+  if (!share || source !== activePlatform(db)) return hits;
+  const row = active(db, source, share);
+  if (!row || row.issue || stale(row)) return hits;
+  const pairs = items.flatMap((item) =>
+    item.kind === 'album' && item.mbid && item.artistMbid
+      ? [[item.artistMbid, item.mbid, item.releaseMbid ?? '']]
+      : [],
+  );
+  if (!pairs.length) return hits;
+  const matches = db.prepare(`
+    WITH selected AS (
+      SELECT value->>0 AS artist, value->>1 AS grp, value->>2 AS edition
+      FROM json_each(@pairs)
+    )
+    SELECT DISTINCT artist,grp FROM selected s WHERE
+      EXISTS (SELECT 1 FROM library_albums a WHERE a.source=@source AND a.groupId=s.grp AND a.artist=s.artist)
+      OR (edition<>'' AND EXISTS (
+        SELECT 1 FROM library_albums a WHERE a.source=@source AND a.releaseId=s.edition AND a.artist=s.artist AND a.groupId=''
+      ))
+  `);
+  for (const match of matches.all({ source, pairs: JSON.stringify(pairs) }))
+    hits.add(match.artist + ':' + match.grp);
+  return hits;
 }
 
 // No request is created or changed here. The server has independently

@@ -5,7 +5,18 @@ import { translate as t, setLocale, dateText } from './locale.mts';
 import { Lists } from './Lists.tsx';
 import { can } from '../shared/access.mts';
 import type { RequestView } from '../shared/request-parity.mts';
-import { BookmarkIcon } from '@heroicons/react/24/outline';
+import { usePanel } from './Panel.tsx';
+import {
+  BookmarkIcon,
+  SparklesIcon,
+  MicrophoneIcon,
+  CircleStackIcon,
+  ExclamationTriangleIcon,
+  XCircleIcon,
+  XMarkIcon,
+  UserIcon,
+  WrenchScrewdriverIcon,
+} from '@heroicons/react/24/outline';
 import { Settings } from './Settings.tsx';
 import { Members } from './Members.tsx';
 import { Activity } from './Activity.tsx';
@@ -19,15 +30,14 @@ import { createRoot } from 'react-dom/client';
 import {
   createContext,
   useContext,
+  useRef,
   useEffect,
   useState,
   type FormEvent,
 } from 'react';
 import {
   MusicalNoteIcon,
-  HomeIcon,
   BellIcon,
-  InboxIcon,
   EyeIcon,
   EyeSlashIcon,
   ArrowRightEndOnRectangleIcon,
@@ -44,9 +54,10 @@ import {
   ServerStackIcon,
 } from '@heroicons/react/24/outline';
 import { request } from './api.mts';
-import type { Session, Source } from '../shared/contracts.mts';
+import type { Session, Source, Quota } from '../shared/contracts.mts';
 import './style.css';
 import './parity.css';
+import './seerr.css';
 
 const Title = createContext('Lidseerr');
 function Brand() {
@@ -333,48 +344,75 @@ function Shell({
       window.removeEventListener('offline', update);
     };
   }, []);
-  const [source, select] = useState<Source>();
+  const navigation = usePanel<{
+    pending?: number;
+    issues?: number;
+    quota?: Quota;
+  }>(session, 'navigation', { poll: true });
+  const badges = navigation.data;
+  const quota = badges?.quota;
+  const display = session.profile?.display || session.user.username;
+  const input = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [external, selectCatalog] = useState(false);
   const [term, setTerm] = useState('');
-  const [requesting, setRequesting] = useState(false);
+
   const [visit, bump] = useState(0);
   const [setupSource, configure] = useState<Source>();
 
   const inbox = useInbox(session);
   const unread = inbox.data?.unread ?? 0;
+  // Adapted from Seerr Layout/Sidebar and MobileMenu. The order of the first
+  // four entries also defines the primary destinations on compact screens.
   const pages = [
-    { name: 'Discover', icon: HomeIcon, view: Discover },
-    { name: 'My Requests', icon: InboxIcon, view: Requests },
+    { name: 'Discover', icon: SparklesIcon, view: Discover },
+    { name: 'Albums', icon: CircleStackIcon, view: Discover },
+    { name: 'Artists', icon: MicrophoneIcon, view: Discover },
+    { name: 'Requests', icon: ClockIcon, view: Requests },
+    ...(can(session.user, 'blocklist')
+      ? [{ name: 'Blocklist', icon: EyeSlashIcon, view: Lists }]
+      : []),
+    ...(can(session.user, 'issues') || can(session.user, 'manageIssues')
+      ? [{ name: 'Issues', icon: ExclamationTriangleIcon, view: Lists }]
+      : []),
+    ...(admin ? [{ name: 'Users', icon: UsersIcon, view: Members }] : []),
+    ...(admin
+      ? [{ name: 'Settings', icon: Cog6ToothIcon, view: Settings }]
+      : []),
     ...(staff
-      ? [
-          { name: 'Import Assistance', icon: QueueListIcon, view: Imports },
-          { name: 'Service health', icon: ServerStackIcon, view: Health },
-        ]
+      ? [{ name: 'Import Assistance', icon: QueueListIcon, view: Imports }]
+      : []),
+    ...(can(session.user, 'lists')
+      ? [{ name: 'Watchlist', icon: BookmarkIcon, view: Lists }]
       : []),
     { name: 'Notifications', icon: BellIcon, view: Notifications },
-    ...((['lists', 'issues', 'blocklist', 'manageIssues'] as const).some((p) =>
-      can(session.user, p),
-    )
-      ? [{ name: 'Lists & Issues', icon: BookmarkIcon, view: Lists }]
+    ...(staff
+      ? [{ name: 'Service health', icon: ServerStackIcon, view: Health }]
       : []),
     ...(admin
       ? [
-          { name: 'People', icon: UsersIcon, view: Members },
-          { name: 'Settings', icon: Cog6ToothIcon, view: Settings },
           { name: 'Setup', icon: SignalIcon, view: Setup },
-          { name: 'Activity', icon: ClockIcon, view: Activity },
+          { name: 'Activity', icon: WrenchScrewdriverIcon, view: Activity },
         ]
       : []),
     { name: 'My account', icon: UserCircleIcon, view: Account },
   ];
   const slug = (n: number) =>
-    pages[n].view === Requests
-      ? 'requests'
-      : pages[n].view === Imports
-        ? 'imports'
-        : pages[n].name.toLowerCase().replace(/[^a-z]+/g, '-');
+    pages[n].view === Imports
+      ? 'imports'
+      : pages[n].name.toLowerCase().replace(/[^a-z]+/g, '-');
+  const indexOf = (name: string) => pages.findIndex((p) => p.name === name);
+  const menuEnd = pages.findIndex(
+    (p) => p.name === 'Watchlist' || p.name === 'Notifications',
+  );
   function route() {
     const [key, part, value] = location.hash.slice(1).split('/');
-    const n = pages.findIndex((_, i) => slug(i) === key);
+    const n =
+      key === 'people'
+        ? indexOf('Users')
+        : key === 'lists-issues'
+          ? pages.findIndex((p) => p.view === Lists)
+          : pages.findIndex((_, i) => slug(i) === key);
     const tab: RequestView =
       part === 'review' || part === 'delivery' || part === 'history'
         ? part
@@ -399,10 +437,11 @@ function Shell({
   useEffect(() => {
     function restore() {
       const target = route();
+      if (target.page === page && pages[page].view === Settings) return;
       if (
-        target.page === 0 &&
-        page === 0 &&
-        location.hash.startsWith('#discover')
+        pages[page].view === Discover &&
+        (location.hash.startsWith('#discover/') ||
+          (target.page === page && !location.hash.includes('/')))
       )
         return;
       navigate(target.page, '', target.id, target.tab, true);
@@ -439,15 +478,45 @@ function Shell({
   const [results, show] = useState(false);
   const [drawer, open] = useState(false);
   const [scrolled, shade] = useState(false);
-  const filtered = pages.filter((p) =>
-    p.name.toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  const [mbEnabled, enableMB] = useState(false);
+  useEffect(() => {
+    let active = true;
+    if (results && query.trim())
+      void request<{ enabled: boolean }>('metadata/search', session)
+        .then((r) => {
+          if (active) enableMB(r.enabled);
+        })
+        .catch(() => {
+          if (active) enableMB(false);
+        });
+    return () => {
+      active = false;
+    };
+  }, [results, !!query.trim(), session]);
+  useEffect(() => {
+    const reload = () => navigation.reload();
+    window.addEventListener('lidseerr:requests-changed', reload);
+    return () =>
+      window.removeEventListener('lidseerr:requests-changed', reload);
+  }, [navigation.reload]);
+  function focusSearch() {
+    if (page !== 0 || term) navigate(0);
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  function findMusic(value: string, mb = false) {
+    const music = value.trim();
+    if (!music) return focusSearch();
+    navigate(0, music, undefined, 'mine', false, mb);
+    input.current?.blur();
+  }
+
   function navigate(
     n: number,
     music = '',
     requestId?: number,
     view: RequestView = 'mine',
     restoring = false,
+    providerSearch = false,
   ) {
     const next =
       '#' +
@@ -457,11 +526,14 @@ function Shell({
     if (!restoring && next !== location.hash) history.pushState(null, '', next);
     setTab(view);
     if (pages[n].view === Notifications) inbox.reload();
-    if (pages[n].view === Settings || pages[n].view === Setup)
-      select(undefined);
+    if (
+      n !== page &&
+      (pages[page].view === Lists || pages[page].view === Requests)
+    )
+      navigation.reload();
     configure(undefined);
     link(requestId);
-    setRequesting(false);
+    selectCatalog(providerSearch);
     setTerm(music);
     bump((value) => value + 1);
     choose(n);
@@ -479,7 +551,28 @@ function Shell({
       if (!element.closest('.quick')) show(false);
     };
     const escape = (event: KeyboardEvent) => {
+      if (
+        event.key === '/' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !(event.target as Element)?.closest(
+          'input,textarea,select,[contenteditable],dialog',
+        ) &&
+        !document.querySelector('dialog[open]')
+      ) {
+        event.preventDefault();
+        input.current?.focus();
+        return;
+      }
       if (event.key === 'Escape') {
+        if (menu) trigger.current?.focus();
+        if (drawer)
+          document
+            .querySelector<HTMLButtonElement>(
+              window.innerWidth < 640 ? 'nav.mobile button.more' : '.hamburger',
+            )
+            ?.focus();
         open(false);
         expand(false);
         show(false);
@@ -496,16 +589,44 @@ function Shell({
       document.removeEventListener('keydown', escape);
     };
   }, []);
-  const links = pages.map(({ name, icon: Icon }, n) => (
-    <button
-      key={name}
-      aria-current={page === n ? 'page' : undefined}
-      onClick={() => navigate(n)}
-    >
-      <Icon />
-      {t(name)}
-    </button>
-  ));
+  const linkTo = (n: number, compact = false) => {
+    const { name, icon: Icon } = pages[n];
+    const badge =
+      name === 'Requests'
+        ? badges?.pending
+        : name === 'Issues'
+          ? badges?.issues
+          : 0;
+    const dest =
+      name === 'Requests' && can(session.user, 'history') ? 'history' : 'mine';
+    return (
+      <a
+        key={name}
+        href={'#' + slug(n) + (name === 'Requests' ? '/' + dest : '')}
+        aria-current={page === n ? 'page' : undefined}
+        onClick={(e) => {
+          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+            e.preventDefault();
+            navigate(n, '', undefined, dest);
+          }
+        }}
+      >
+        <Icon aria-hidden="true" />
+        <span className={compact ? 'visually-hidden' : ''}>{t(name)}</span>
+        {!!badge && (
+          <span aria-hidden="true" className="nav-count">
+            {badge > 99 ? '99+' : badge}
+          </span>
+        )}
+      </a>
+    );
+  };
+  const avatar = (
+    <span className={'avatar ' + (session.profile?.avatar ?? 'violet')}>
+      {display.slice(0, 1).toUpperCase()}
+    </span>
+  );
+  const secondary = pages.slice(4, menuEnd);
   return (
     <div className="shell">
       {drawer && (
@@ -515,11 +636,30 @@ function Shell({
           onClick={() => open(false)}
         />
       )}
-      <aside className={drawer ? 'expanded' : ''}>
-        <Brand />
-        <nav>{links}</nav>
+      <aside className={drawer ? 'expanded' : ''} aria-label="Sidebar">
+        <a
+          className="wordmark"
+          href="#discover"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate(0);
+          }}
+        >
+          <Brand />
+        </a>
+        <nav aria-label="Main navigation">
+          {pages.slice(0, menuEnd).map((_, n) => linkTo(n))}
+        </nav>
+        <div className="sidebar-foot">
+          {staff && (
+            <button onClick={() => navigate(indexOf('Service health'))}>
+              <ServerStackIcon />
+              {t('Service health')}
+            </button>
+          )}
+        </div>
       </aside>
-      <header className={scrolled ? 'scrolled' : ''}>
+      <header className={scrolled ? 'searchbar scrolled' : 'searchbar'}>
         <button
           className="hamburger"
           aria-label="Navigation"
@@ -528,11 +668,12 @@ function Shell({
         >
           <Bars3BottomLeftIcon />
         </button>
-        <div className="quick">
+        <div className="quick" role="search">
           <MagnifyingGlassIcon />
           <input
             type="search"
-            aria-label={t('Search artists, albums and pages')}
+            ref={input}
+            aria-label={t('Search music')}
             aria-describedby={
               results && query.trim() ? 'search-sharing' : undefined
             }
@@ -546,30 +687,37 @@ function Shell({
             onFocus={() => show(true)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing)
-                navigate(0, query.trim());
+                findMusic(query);
             }}
           />
+          {query && (
+            <button
+              className="clear-music"
+              aria-label="Clear search"
+              onClick={() => {
+                search('');
+                if (term) navigate(0);
+                input.current?.focus();
+              }}
+            >
+              <XCircleIcon />
+            </button>
+          )}
           {results && query.trim() && (
             <div className="popup">
-              <p id="search-sharing">
-                Lidarr searches may send your search text to its metadata
-                provider.
-              </p>
-              <button onClick={() => navigate(0, query.trim())}>
+              <button onClick={() => findMusic(query)}>
                 <MagnifyingGlassIcon />
-                Search music for “{query.trim()}”
+                Search for “{query.trim()}”
               </button>
-              {filtered.length
-                ? filtered.map((p) => (
-                    <button
-                      key={p.name}
-                      onClick={() => navigate(pages.indexOf(p))}
-                    >
-                      <p.icon />
-                      {p.name}
-                    </button>
-                  ))
-                : null}
+              {mbEnabled && (
+                <button onClick={() => findMusic(query, true)}>
+                  <MusicalNoteIcon />
+                  {t('Search MusicBrainz')}
+                </button>
+              )}
+              <p id="search-sharing">
+                Lidarr may share searches with its metadata provider.
+              </p>
             </div>
           )}
         </div>
@@ -578,9 +726,7 @@ function Shell({
           aria-label={
             unread ? 'Notifications, ' + unread + ' unread' : 'Notifications'
           }
-          onClick={() =>
-            navigate(pages.findIndex((p) => p.view === Notifications))
-          }
+          onClick={() => navigate(indexOf('Notifications'))}
         >
           <BellIcon />
           {unread > 0 && (
@@ -589,25 +735,62 @@ function Shell({
         </button>
         <div className="profile">
           <button
-            className={'avatar ' + (session.profile?.avatar ?? 'violet')}
+            ref={trigger}
+            className="account-trigger"
             aria-label="Account menu"
             aria-expanded={menu}
             onClick={() => expand(!menu)}
           >
-            {(session.profile?.display || session.user.username)
-              .slice(0, 1)
-              .toUpperCase()}
+            {avatar}
           </button>
           {menu && (
-            <div className="popup">
-              <div>
-                <b>{session.user.username}</b>
-                <p>{session.user.role}</p>
+            <div className="popup profile-menu">
+              <div className="identity">
+                {avatar}
+                <span>
+                  <strong>{display}</strong>
+                  <small>
+                    {session.user.username} · {session.user.role}
+                  </small>
+                </span>
               </div>
-              <button onClick={() => navigate(pages.length - 1)}>
-                <UserCircleIcon />
-                {t('My account')}
+              {quota && (
+                <div className="mini-quota">
+                  {quota.remaining === null
+                    ? 'Unlimited album requests'
+                    : quota.remaining +
+                      ' of ' +
+                      quota.limit +
+                      ' requests remaining'}
+                  {quota.limit !== null && quota.remaining !== null && (
+                    <progress value={quota.remaining} max={quota.limit || 1} />
+                  )}
+                </div>
+              )}
+              <button onClick={() => navigate(indexOf('My account'))}>
+                <UserIcon />
+                {t('My profile')}
               </button>
+              <button onClick={() => navigate(indexOf('Requests'))}>
+                <ClockIcon />
+                {t('My Requests')}
+              </button>
+              {can(session.user, 'lists') && (
+                <button onClick={() => navigate(indexOf('Watchlist'))}>
+                  <BookmarkIcon />
+                  {t('Watchlist')}
+                </button>
+              )}
+              <button onClick={() => navigate(indexOf('Notifications'))}>
+                <BellIcon />
+                {t('Notifications')}
+              </button>
+              {admin && (
+                <button onClick={() => navigate(indexOf('Settings'))}>
+                  <Cog6ToothIcon />
+                  {t('Settings')}
+                </button>
+              )}
               <button
                 onClick={() =>
                   run(async () => {
@@ -619,7 +802,7 @@ function Shell({
                 <ArrowRightStartOnRectangleIcon />
                 {t('Sign out')}
               </button>
-              <p role="alert">{message}</p>
+              {message && <p role="alert">{message}</p>}
             </div>
           )}
         </div>
@@ -634,14 +817,11 @@ function Shell({
         <View
           session={session}
           key={visit}
-          source={source}
-          select={select}
+          section={pages[page].name}
+          externalSearch={external}
+          focusSearch={focusSearch}
           term={term}
-          requesting={requesting}
-          requestMusic={() => {
-            navigate(0);
-            setRequesting(true);
-          }}
+          requestMusic={focusSearch}
           clear={() => navigate(0)}
           accountsChanged={reloadAccounts}
           inbox={inbox}
@@ -656,10 +836,7 @@ function Shell({
               view,
             )
           }
-          searchMusic={(value: string) => {
-            navigate(0, value);
-            setRequesting(true);
-          }}
+          searchMusic={findMusic}
           initialSource={setupSource}
           onTitle={onTitle}
           openHealth={() => navigate(pages.findIndex((p) => p.view === Health))}
@@ -682,28 +859,28 @@ function Shell({
               );
           }}
           done={(invite: boolean) => {
-            select(undefined);
             navigate(invite ? pages.findIndex((p) => p.view === Members) : 0);
           }}
         />
       </main>
-      <nav className="mobile">
-        {pages.slice(0, 3).map(({ name, icon: Icon }, n) => (
-          <button
-            key={name}
-            aria-current={page === n ? 'page' : undefined}
-            onClick={() => navigate(n)}
-          >
-            <Icon />
-            {t(name === 'Import Assistance' ? 'Imports' : name)}
-          </button>
-        ))}
-        {pages.length > 3 && (
-          <button aria-expanded={drawer} onClick={() => open(!drawer)}>
-            <EllipsisHorizontalIcon />
-            {t('More')}
-          </button>
+      <nav className="mobile" aria-label="Mobile navigation">
+        {drawer && (
+          <div className="mobile-more">
+            {secondary.map((_, n) => linkTo(n + 4))}
+            {can(session.user, 'lists') && linkTo(indexOf('Watchlist'))}
+            {linkTo(indexOf('Notifications'))}
+            {staff && linkTo(indexOf('Service health'))}
+          </div>
         )}
+        {pages.slice(0, 4).map((_, n) => linkTo(n, true))}
+        <button
+          className="more"
+          aria-label={t('More')}
+          aria-expanded={drawer}
+          onClick={() => open(!drawer)}
+        >
+          {drawer ? <XMarkIcon /> : <EllipsisHorizontalIcon />}
+        </button>
       </nav>
     </div>
   );

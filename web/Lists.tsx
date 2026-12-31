@@ -611,7 +611,7 @@ function Blocks({ session }: Props) {
   );
 }
 
-export function Lists(props: Props) {
+export function Lists(props: Props & { section?: string }) {
   const { user } = props.session;
   const tabs = [
     ...(can(user, 'lists')
@@ -646,14 +646,14 @@ export function Lists(props: Props) {
         ]
       : []),
   ];
-  const [tab, choose] = useState(tabs[0]?.name);
+  const [tab, choose] = useState(props.section ?? tabs[0]?.name);
   const current = tabs.find((t) => t.name === tab) ?? tabs[0];
   if (!current) return null;
   return (
     <div className="request-page personal-lists">
       <h1>{t(current.name)}</h1>
       <p>{t(current.description)}</p>
-      {tabs.length > 1 && (
+      {!props.section && tabs.length > 1 && (
         <div className="tabs" role="group" aria-label={t('Lists and support')}>
           {tabs.map(({ name, Icon }) => (
             <Button

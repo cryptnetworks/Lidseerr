@@ -7,6 +7,7 @@ import { setupRegistry } from './setup.mts';
 import { candidate } from './media.mts';
 import {
   registerLibrarySync,
+  indexedListings,
   revokeLibrarySync,
   playbackFor,
 } from './library-sync.mts';
@@ -258,16 +259,22 @@ for (const name of ['Plex', 'Jellyfin', 'Navidrome'] as const) {
     name +
       ' separates Lidarr import evidence, exact playable edition, partial tracks and untrusted identifiers',
     async (t) => {
-      const { app, state, scan, availability, write, db } = await fixture(
-        t,
-        name,
-      );
+      const { app, state, scan, availability, write, db, calls } =
+        await fixture(t, name);
       const player =
         name === 'Plex'
           ? 'https://app.plex.tv'
           : 'https://music.example.org/base';
       assert.equal((await write('save', { player })).statusCode, 200);
       assert.equal((await scan()).albums, 1);
+      const beforeBadges = calls.length;
+      const listed = indexedListings(db, name, [
+        { ...album, releaseMbid: edition },
+        { ...album, artistMbid: other },
+        { ...album, mbid: other },
+      ]);
+      assert.deepEqual([...listed], [artist + ':' + group]);
+      assert.equal(calls.length, beforeBadges);
       const first = await availability();
       assert.equal(first?.state, 'playable');
       assert.ok(first?.link?.startsWith(api + '/open/'));
@@ -325,6 +332,7 @@ test('a changed Plex server revokes a scanned share before reading any album fro
   assert.equal((await scan()).state, 'removed');
   assert.equal(before, state.pages);
   assert.equal(await availability(), undefined);
+  assert.equal(indexedListings(db, 'Plex', [album]).size, 0);
   assert.deepEqual(removed, ['Plex']);
   assert.equal(
     db.prepare('SELECT count(*) AS n FROM library_albums').get()?.n,

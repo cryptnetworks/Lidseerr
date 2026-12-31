@@ -1,0 +1,216 @@
+body:has(.user-import[open]) {
+  overflow: hidden;
+}
+dialog.user-import {
+  width: min(630px, calc(100vw - 22px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  border: 1px solid #374151;
+  padding: 0;
+  background: #1f2937;
+  color: #f9fafb;
+  box-shadow: 0 24px 56px #0007;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.user-import::backdrop {
+  background: #030712bc;
+  backdrop-filter: blur(4px);
+}
+.user-import div {
+  margin-right: 0;
+  min-width: 0;
+}
+.user-import .directory-heading,
+.directory-bottom,
+.directory-pages,
+.directory-consent {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.directory-heading {
+  padding: 18px clamp(12px, 4vw, 24px) 0;
+}
+.directory-heading h2 {
+  margin: 0;
+  flex: 1;
+  color: white;
+  font-size: 20px;
+}
+.directory-heading > svg {
+  color: #a5b4fc;
+  width: 26px;
+  height: 26px;
+}
+.directory-heading button {
+  padding: 8px;
+  background: none;
+  border: 0;
+  color: #d1d5db;
+}
+.directory-heading button:hover {
+  background: #374151;
+  color: white;
+}
+.directory-content {
+  padding: 16px clamp(12px, 4vw, 24px) 22px;
+}
+.directory-content p {
+  margin: 0 0 14px;
+  color: #d1d5db;
+}
+.directory-content p:last-child {
+  margin: 0;
+}
+.directory-file,
+.user-claim {
+  padding: 16px;
+  border: 1px solid #4b5563;
+  border-radius: 8px;
+  margin: 14px 0;
+  background: #11182788;
+}
+.directory-file p {
+  margin: 8px 0 16px;
+}
+.directory-file code,
+.user-claim code {
+  font-family: ui-monospace, monospace;
+  color: #c7d2fe;
+  user-select: all;
+}
+.directory-list {
+  overflow: hidden;
+  border-radius: 7px;
+  background: #374151;
+  margin-top: 12px;
+}
+.directory-list > p {
+  padding: 16px;
+  text-align: center;
+}
+.directory-item {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) minmax(110px, 1fr);
+  align-items: center;
+  padding: 10px 14px;
+  gap: 12px;
+}
+.directory-item + .directory-item {
+  border-top: 1px solid #4b5563;
+}
+.directory-item.chosen {
+  background: #373068;
+}
+.directory-item small,
+.directory-pages span {
+  color: #e5e7eb;
+  font-size: 13px;
+}
+.directory-item input {
+  margin: 0;
+  background-color: #1f2937;
+  border-color: #9ca3af;
+}
+.directory-label {
+  background: #4b5563;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 12px;
+  font-weight: 600;
+}
+.directory-item input[type='checkbox'] {
+  appearance: none;
+  background: #111827;
+  border: none;
+  width: 40px;
+  height: 20px;
+  min-height: 20px;
+  padding: 2px;
+  cursor: pointer;
+  border-radius: 12px;
+}
+.directory-item input[type='checkbox']::after {
+  display: block;
+  content: '';
+  background: white;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+.directory-item input[type='checkbox']:checked {
+  background: #6366f1;
+}
+.directory-item input[type='checkbox']:checked::after {
+  margin-inline-start: auto;
+}
+.directory-item input[type='checkbox']:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.directory-consent {
+  margin: 18px 0;
+  font-weight: 500;
+  align-items: flex-start;
+}
+.directory-consent input[type='checkbox'] {
+  margin: 2px 0 0;
+  min-height: 18px;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: #6366f1;
+}
+.directory-pages {
+  margin-top: 14px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.directory-bottom {
+  justify-content: flex-end;
+  position: sticky;
+  bottom: 0;
+  padding: 14px clamp(12px, 4vw, 24px);
+  background: #111827;
+  border-top: 1px solid #374151;
+  flex-wrap: wrap;
+  z-index: 1;
+}
+.user-claim {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.user-claim small {
+  color: #d1d5db;
+  text-align: end;
+}
+@media (max-width: 520px) {
+  .directory-item {
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 6px 10px;
+    padding: 12px;
+  }
+  .directory-item > *:last-child {
+    grid-column: 2;
+  }
+  .directory-label span:last-child {
+    display: none;
+  }
+  .directory-item > span {
+    font-weight: 600;
+  }
+  .user-claim {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .directory-bottom button {
+    padding-inline: 10px;
+  }
+}

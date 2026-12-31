@@ -1,5 +1,9 @@
 // Only used to synthesize prior versions for tests in a disposable database.
-export const removeParity = `
+export const removeProvider =
+  'DROP TABLE provision_claims; DROP TABLE provision_links; DROP TABLE playback_platform;';
+export const removeParity =
+  removeProvider +
+  `
 DROP TRIGGER member_auth_changed; DROP TRIGGER member_smtp_changed; DROP TRIGGER member_release_removed;
 DROP TABLE member_delivery; DROP TABLE member_devices; DROP TABLE member_preferences; DROP TABLE member_challenges; DROP TABLE member_mailboxes; DROP TABLE member_mail_config;
 DROP TABLE library_albums; DROP TABLE library_sync;

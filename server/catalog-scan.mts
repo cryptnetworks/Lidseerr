@@ -51,29 +51,11 @@ function plexIds(record: Row, kind: 'artist' | 'release' | 'release-group') {
   return values;
 }
 
-function readAlbum(
-  name: Player,
-  row: Row,
-  section: string,
-  key: string,
-): CatalogAlbum {
+// Catalog cards and playback scans must interpret a provider's identifiers
+// identically. A release MBID alone is never treated as a group MBID.
+export function albumIdentity(name: Player, row: Row) {
   const plex = name === 'Plex',
     jelly = name === 'Jellyfin';
-  const ref = safeId(plex ? row.ratingKey : jelly ? row.Id : row.id);
-  const title = plex ? row.title : jelly ? row.Name : row.name;
-  if (
-    !ref ||
-    typeof title !== 'string' ||
-    !title.trim() ||
-    ref.toLowerCase().includes(key.toLowerCase()) ||
-    (plex &&
-      (!/^\d+$/.test(ref) ||
-        row.type !== 'album' ||
-        (row.librarySectionID != null &&
-          String(row.librarySectionID) !== section))) ||
-    (jelly && row.Type !== 'MusicAlbum')
-  )
-    throw Error('Invalid catalog row');
   const ids = fields(row.ProviderIds ?? {});
   const credits = rows(jelly ? (row.AlbumArtists ?? []) : (row.artists ?? []));
   const credit = credits.length === 1 ? credits[0] : undefined;
@@ -106,11 +88,54 @@ function readAlbum(
       ? one(ids.MusicBrainzAlbum)
       : one(row.musicBrainzId);
   return {
+    artist: credits.length > 1 ? '' : artist,
+    groupId,
+    releaseId: ambiguous ? '' : releaseId,
+    artistId,
+  };
+}
+export function artistIdentity(name: Player, row: Row) {
+  if (name === 'Navidrome') return one(row.musicBrainzId);
+  if (name === 'Jellyfin')
+    return one(fields(row.ProviderIds ?? {}).MusicBrainzArtist);
+  return one(
+    row.musicBrainzArtistID,
+    ...[row.guid, ...rows(row.Guid ?? []).map((r) => r.id)].flatMap(
+      (parentGuid) => plexIds({ parentGuid }, 'artist'),
+    ),
+  );
+}
+
+function readAlbum(
+  name: Player,
+  row: Row,
+  section: string,
+  key: string,
+): CatalogAlbum {
+  const plex = name === 'Plex',
+    jelly = name === 'Jellyfin';
+  const ref = safeId(plex ? row.ratingKey : jelly ? row.Id : row.id);
+  const title = plex ? row.title : jelly ? row.Name : row.name;
+  if (
+    !ref ||
+    typeof title !== 'string' ||
+    !title.trim() ||
+    ref.toLowerCase().includes(key.toLowerCase()) ||
+    (plex &&
+      (!/^\d+$/.test(ref) ||
+        row.type !== 'album' ||
+        (row.librarySectionID != null &&
+          String(row.librarySectionID) !== section))) ||
+    (jelly && row.Type !== 'MusicAlbum')
+  )
+    throw Error('Invalid catalog row');
+  const { artist, groupId, releaseId, artistId } = albumIdentity(name, row);
+  return {
     id: ref,
     title: titleDigest(title),
     artist,
     groupId,
-    releaseId: ambiguous ? '' : releaseId,
+    releaseId,
     artistId:
       artistId && !artistId.toLowerCase().includes(key.toLowerCase())
         ? artistId

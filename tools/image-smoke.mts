@@ -133,7 +133,7 @@ try {
     event: 'restore_drill_passed',
     platform: 'linux',
     arch,
-    schema: 10,
+    schema: 11,
     submissions: 0,
   });
   console.log(

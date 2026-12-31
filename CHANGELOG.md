@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.0
+
+- Browse and request from a single catalog. Artist and release identifiers match library copies to Lidarr albums. The cards show library, file, import and request status.
+- Navigate with Seerr-style desktop and mobile menus, global search, separate Albums and Artists views, a profile menu and permission-aware queue counts.
+- Choose one playback server for the shared catalog, playback checks and user imports. An existing single selection carries over. With several previously active providers, choose one before resuming playback and imports.
+- Invite listeners from the active Plex, Jellyfin or Navidrome directory. Navidrome also supports a local roster export. Members set a local password with a private one-time invitation.
+- Back up the complete stopped data directory before schema 11. Restore the matching pre-upgrade data and image together for rollback.
+
 ## v0.2.0
 
 - Review one or more albums, follow existing requests and track delivery from Discover. Request history includes filters, direct links, approval options, edition checks, queue estimates and a guarded retry.

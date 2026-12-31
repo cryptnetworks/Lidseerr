@@ -69,7 +69,7 @@ export async function dashboard(
         const nav = page.locator('aside nav');
         if (role === 'operator') {
           step = 'administrator dashboard';
-          await nav.getByRole('button', { name: 'Import Assistance' }).click();
+          await nav.getByRole('link', { name: 'Import Assistance' }).click();
           if (done)
             await page.getByRole('button', { name: /^Verified · 1$/ }).click();
           const card = page.locator('.hold-card');
@@ -121,14 +121,14 @@ export async function dashboard(
           }
         } else {
           step = 'listener permissions';
-          await nav.getByRole('button', { name: 'My Requests' }).click();
+          await nav.getByRole('link', { name: 'Requests' }).click();
           const denied = await context.request.get(origin + '/api/v1/holds', {
             maxRedirects: 0,
           });
           require(denied.status() === 403);
           require(
             !(await nav
-              .getByRole('button', { name: 'Import Assistance' })
+              .getByRole('link', { name: 'Import Assistance' })
               .count()),
           );
           const card = page.locator('.request-card');

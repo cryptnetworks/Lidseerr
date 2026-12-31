@@ -1,3 +1,4 @@
+import { ImportUsers } from './ImportUsers.tsx';
 import { InviteByEmail } from './MemberMail.tsx';
 import { MemberTools } from './Profiles.tsx';
 import { useEffect, useRef, useState } from 'react';
@@ -24,7 +25,12 @@ type Member = User & {
 };
 type Access = {
   members: Member[];
-  invites: { id: number; expires: number }[];
+  invites: {
+    id: number;
+    expires: number;
+    source?: string;
+    username?: string;
+  }[];
   limit: number | null;
 };
 const presets = {
@@ -345,12 +351,13 @@ export function Members({ session }: { session: Session }) {
     <div className="people">
       <section>
         <div>
-          <h1>People</h1>
+          <h1>Users</h1>
           <p>
             New members join as listeners. Staff review their requests by
             default.
           </p>
         </div>
+        <ImportUsers session={session} refresh={reload} />
         <Button
           className="primary"
           disabled={disabled || !!code}
@@ -378,6 +385,9 @@ export function Members({ session }: { session: Session }) {
                 <div className="people-actions" key={invite.id}>
                   <TicketIcon />
                   <p>
+                    {invite.username
+                      ? invite.username + ' · ' + invite.source + ' · '
+                      : ''}
                     Invitation #{invite.id} · Expires{' '}
                     <Timestamp value={invite.expires} />
                   </p>

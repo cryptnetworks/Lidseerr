@@ -2,6 +2,9 @@ import { support } from './locale-support.mts';
 import type { Profile } from '../shared/profile.mts';
 const localized: Record<string, [string, string]> = {
   ...support,
+  'My profile': ['Mi perfil', 'ملفي الشخصي'],
+  Music: ['Música', 'الموسيقى'],
+  Users: ['Usuarios', 'المستخدمون'],
   'Search music': ['Buscar música', 'بحث عن موسيقى'],
   'Search artists, albums and pages': [
     'Buscar artistas, álbumes y páginas',

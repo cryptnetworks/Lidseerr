@@ -1,5 +1,7 @@
 # Local accounts and administrator recovery
 
+To invite people from a connected music service, see [Import Users](provisioning.md). Members use local passwords. Only an administrator can grant additional permissions or disable an active account.
+
 ## First sign-in
 
 **Anyone with access to the local port can claim the first administrator account.** Use a trusted, isolated host. Keep the reverse proxy disconnected until you finish this step.
@@ -7,11 +9,11 @@
 1. Use a private local data directory owned by the service account. The default is `~/.lidseerr`. For a new installation, run `pnpm init-db` once. Start the [application](../README.md) with `PUBLIC_ORIGIN` unset. Use the same account and `LIDSEERR_DATA` directory for later commands.
 2. Open `http://127.0.0.1:PORT` directly. The default is [127.0.0.1:5056](http://127.0.0.1:5056). For a headless host, run `ssh -N -L 127.0.0.1:5056:127.0.0.1:5056 operator@server` on a trusted workstation and open the same address there. Substitute the SSH account and host and use the configured port on both ends. First-account creation rejects forwarded HTTP requests.
 3. Choose a username of 3–40 ASCII letters, digits, dots, dashes or underscores and a unique password of 15–256 characters. These are the only two fields required. The first successful registration permanently closes first-account creation. For HTTPS, set `PUBLIC_ORIGIN` now, restart the application, connect the proxy and sign in again. Connect shared music libraries through [Setup](media-libraries.md) or [Settings](settings.md). Use a trusted device and disable proxy body logging before entering service credentials.
-4. Sign in as an administrator and open **People** to issue one invitation per listener. Share the code privately. The recipient selects **Use an invitation** and chooses local credentials. The code expires after 24 hours or on first successful use. Revoke unused codes in **People**. New accounts receive listener permissions, including access to the shared music catalogs configured for this installation.
+4. Sign in as an administrator and open **Users** to issue one invitation per listener. Share the code privately. The recipient selects **Use an invitation** and chooses local credentials. The code expires after 24 hours or on first successful use. Revoke unused codes in **Users**. New accounts receive listener permissions, including access to the shared music catalogs configured for this installation.
 
 ## Manage people
 
-Sign in as an administrator within five minutes of changing access or managing invitations. If prompted, sign out and sign back in. In **People**, search for the username and choose **Edit access**. Your own row is read-only. Pick an access preset and check **Automatic approval** before continuing.
+Sign in as an administrator within five minutes of changing access or managing invitations. If prompted, sign out and sign back in. In **Users**, search for the username and choose **Edit access**. Your own row is read-only. Pick an access preset and check **Automatic approval** before continuing.
 
 | Preset | Permissions | Automatic approval when selected |
 | --- | --- | --- |
@@ -28,7 +30,7 @@ See [permission overrides, transfers and bulk actions](administration.md#people-
 
 ## Request permissions
 
-In **My Requests → Request policy**, a recently signed-in administrator can set the default rolling seven-day allowance and manage automatic approval for enabled accounts, including their own. Changing your own grant signs you out. Use **People** to set an individual allowance for another member.
+In **My Requests → Request policy**, a recently signed-in administrator can set the default rolling seven-day allowance and manage automatic approval for enabled accounts, including their own. Changing your own grant signs you out. Use **Users** to set an individual allowance for another member.
 
 The [notification inbox](notifications.md) shows updates for your requests and current follows. Staff can see sanitized [Import Assistance](import-assistance.md) diagnostics. Only administrators can scan the queue or repeat a read-only request or import check. Changing service credentials, saving settings, testing a notification channel or managing a staff Web Push subscription requires an administrator sign-in within the last five minutes. Confirmed channel tests send real notifications to the saved destination.
 
